@@ -1961,7 +1961,7 @@ textarea{
             <div class="config-card-body">
                 <div class="config-card-body-interno">
                     <div class="dica-variaveis">
-                        💡 Variáveis disponíveis nos modelos: <code>{nome}</code> <code>{usuario}</code> <code>{senha}</code> <code>{plano}</code> <code>{valor}</code> <code>{vencimento}</code> — na Ativação e Renovação, <code>{valor}</code> é só o número (ex: "30,00", use "R$ {valor}" no texto) — no Lembrete e na Cobrança, <code>{valor}</code> já vem formatado como "R$ ..." pronto (NÃO coloque "R$" na frente dele nesses dois) e, se houver desconto pendente, mostra automaticamente o valor original riscado + o valor final + a linha "🎁 Desconto aplicado" logo abaixo — <code>{desconto}</code> mostra só o número do desconto, se precisar dele separado — só na Renovação: <code>{areacliente}</code> (frase "🔗 Sua área do cliente:" + link, já com quebra de linha — some sozinho se não houver link ou se estiver desativado nas configurações; use <code>{link}</code> em vez dele se quiser só a URL, sem a frase) — só no Lembrete e na Cobrança: <code>{saudacao}</code> <code>{status}</code> <code>{pix_chave}</code> <code>{pix_nome}</code> <code>{pix_banco}</code> — só no Lembrete: <code>{emoji}</code> — só na Cobrança: <code>{dias}</code> (dias em atraso)
+                        💡 Variáveis disponíveis nos modelos: <code>{nome}</code> <code>{usuario}</code> <code>{senha}</code> <code>{plano}</code> <code>{valor}</code> <code>{vencimento}</code> — na Ativação e Renovação, <code>{valor}</code> é só o número (ex: "30,00", use "R$ {valor}" no texto) — no Lembrete e na Cobrança, <code>{valor}</code> já vem formatado como "R$ ..." pronto (NÃO coloque "R$" na frente dele nesses dois) e, se houver desconto pendente, mostra automaticamente o valor original riscado + o valor final + a linha "🎁 Desconto aplicado" logo abaixo — <code>{desconto}</code> mostra só o número do desconto, se precisar dele separado — na Ativação, Renovação, Lembrete e Cobrança: <code>{areacliente}</code> (frase "🔗 Sua área do cliente:" + link, já com quebra de linha — some sozinho se não houver link ou se estiver desativado nas configurações; use <code>{link}</code> em vez dele se quiser só a URL, sem a frase) — só no Lembrete e na Cobrança: <code>{saudacao}</code> <code>{status}</code> <code>{pix_chave}</code> <code>{pix_nome}</code> <code>{pix_banco}</code> — só no Lembrete: <code>{emoji}</code> — só na Cobrança: <code>{dias}</code> (dias em atraso)
                     </div>
 
                     <div class="linha-checkbox-config">
@@ -2122,7 +2122,8 @@ function previsualizarMensagem(tipo){
         ? formatarValorComDesconto(30, 5)
         : "30,00";
 
-    const linkExemploAtivado = document.getElementById("linkClienteAtivado").checked;
+    const linkExemploAtivado = document.getElementById("linkClienteAtivado").checked
+        && !!document.getElementById("whatsappSuporte").value.trim();
 
     const dadosExemplo = {
         nome: "João", usuario: "joao123", senha: "abc123",
@@ -2394,7 +2395,7 @@ function formatarValorComDesconto(valorOriginal, desconto){
     return `R$ ${textoFinal}`;
 }
 
-function enviarMensagemVencido(cliente){
+async function enviarMensagemVencido(cliente){
     let config = JSON.parse(localStorage.getItem("configuracoes")) || {};
     let chavePix = config.pixChave || "";
     let nomePix = config.pixNome || "";
@@ -2409,6 +2410,7 @@ function enviarMensagemVencido(cliente){
     let valorNumericoCobranca = matchValorCobranca ? parseFloat(matchValorCobranca[1].replace(",",".")) || 0 : 0;
     let descontoCobranca = cliente.descontoIndicacao || 0;
 
+    let linkCliente = await gerarLinkEncurtadoCliente(cliente);
     let template = (config.modeloCobranca && config.modeloCobranca.trim()) ? config.modeloCobranca : MODELO_COBRANCA_PADRAO;
     let mensagem = preencherTemplate(template, {
         nome: primeiroNome(cliente.nome),
@@ -2420,8 +2422,12 @@ function enviarMensagemVencido(cliente){
         status: textoVencimentoMsg,
         pix_chave: chavePix,
         pix_nome: nomePix,
-        pix_banco: bancoPix
+        pix_banco: bancoPix,
+        link: linkCliente || "",
+        areacliente: linkCliente ? `*🔗 Sua área do cliente:*\n${linkCliente}` : ""
     });
+    // Se {link}/{areacliente} ficou vazio (link desativado), evita linhas em branco sobrando.
+    mensagem = mensagem.replace(/\n{3,}/g, "\n\n").trimEnd();
     window.open(`https://wa.me/${cliente.whatsapp}?text=${encodeURIComponent(mensagem)}`, "_blank");
 }
 
@@ -2543,7 +2549,7 @@ function mostrarSucesso(texto){
     setTimeout(() => { toast.classList.remove("ativo"); }, 2000);
 }
 
-function enviarMensagemAtivacao(cliente){
+async function enviarMensagemAtivacao(cliente){
     let valor = "";
     let match = (cliente.plano || "").match(/R\$\s*([\d.,]+)/);
     if(match) valor = match[1];
@@ -2551,6 +2557,7 @@ function enviarMensagemAtivacao(cliente){
     let config = JSON.parse(localStorage.getItem("configuracoes")) || {};
     let promocao = (config.textoPromocao || "").trim();
     let rodape = (config.textoRodape || "").trim();
+    let linkCliente = await gerarLinkEncurtadoCliente(cliente);
     let template = (config.modeloAtivacao && config.modeloAtivacao.trim()) ? config.modeloAtivacao : MODELO_ATIVACAO_PADRAO;
     let mensagem = preencherTemplate(template, {
         nome: primeiroNome(cliente.nome),
@@ -2558,8 +2565,11 @@ function enviarMensagemAtivacao(cliente){
         senha: cliente.senha,
         plano: nomePlano,
         valor: valor,
-        vencimento: formatarData(cliente.vencimento)
+        vencimento: formatarData(cliente.vencimento),
+        link: linkCliente || "",
+        areacliente: linkCliente ? `*🔗 Sua área do cliente:*\n${linkCliente}` : ""
     });
+    mensagem = mensagem.replace(/\n{3,}/g, "\n\n").trimEnd();
     if(promocao) mensagem += `\n\n${promocao}`;
     if(rodape) mensagem += `\n\n${rodape}`;
     if(cliente.obs){
@@ -5997,7 +6007,7 @@ function saudacaoBrasileira(){
     return "Boa noite";
 }
 
-function enviarLembrete(index){
+async function enviarLembrete(index){
     let cliente = clientes[index];
     if(!cliente) return;
     let nome = primeiroNome(cliente.nome);
@@ -6022,6 +6032,7 @@ function enviarLembrete(index){
     let descontoLembrete = cliente.descontoIndicacao || 0;
 
     const saudacao = saudacaoBrasileira();
+    let linkCliente = await gerarLinkEncurtadoCliente(cliente);
     let template = (config.modeloLembrete && config.modeloLembrete.trim()) ? config.modeloLembrete : MODELO_LEMBRETE_PADRAO;
     let mensagem = preencherTemplate(template, {
         nome: nome,
@@ -6033,8 +6044,12 @@ function enviarLembrete(index){
         status: textoExpiracao,
         pix_chave: chavePix,
         pix_nome: nomePix,
-        pix_banco: bancoPix
+        pix_banco: bancoPix,
+        link: linkCliente || "",
+        areacliente: linkCliente ? `*🔗 Sua área do cliente:*\n${linkCliente}` : ""
     });
+    // Se {link}/{areacliente} ficou vazio (link desativado), evita linhas em branco sobrando.
+    mensagem = mensagem.replace(/\n{3,}/g, "\n\n").trimEnd();
     window.open(`https://wa.me/${whatsapp}?text=${encodeURIComponent(mensagem)}`, "_blank");
 }
 
