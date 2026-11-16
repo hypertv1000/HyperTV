@@ -3301,7 +3301,17 @@ function obterLinkClienteCompleto(cliente){
 // porque os navegadores bloqueiam janelas abertas depois de um await.
 // Depois, quando a mensagem estiver pronta, a mesma aba é direcionada ao WhatsApp.
 function abrirJanelaWhatsApp(){
-    try{ return window.open("", "_blank"); }catch(e){ return null; }
+    let janela = null;
+    try{ janela = window.open("", "_blank"); }catch(e){ return null; }
+    try{
+        if(janela){
+            janela.document.write('<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Abrindo WhatsApp…</title></head>'
+                + '<body style="margin:0;height:100vh;display:flex;align-items:center;justify-content:center;background:#0f172a;color:#e2e8f0;font-family:system-ui,sans-serif;font-size:18px;">'
+                + 'Abrindo WhatsApp…</body></html>');
+            janela.document.close();
+        }
+    }catch(e){ /* sem problema: segue com a aba em branco */ }
+    return janela;
 }
 function enviarParaJanelaWhatsApp(janela, url){
     if(janela && !janela.closed){ janela.location.href = url; return true; }
@@ -3317,11 +3327,55 @@ function fetchComTimeout(url, opcoes, ms){
         .finally(() => clearTimeout(t));
 }
 
+/* ===== CACHE DOS LINKS ENCURTADOS =====
+   O link do cliente carrega os dados dele; enquanto os dados não mudam, o link
+   completo é o mesmo, então o encurtado também. Guardamos o resultado para que
+   os próximos envios sejam instantâneos (sem consultar a internet de novo). */
+const CHAVE_CACHE_LINKS = "cacheLinksEncurtados";
+const TEMPO_LIMITE_ENCURTADOR = 2500; // ms
+let encurtadorFalhouEm = 0;           // evita insistir em serviço fora do ar
+
+function hashLink(txt){
+    let h1 = 5381, h2 = 52711;
+    for(let i = 0; i < txt.length; i++){
+        const c = txt.charCodeAt(i);
+        h1 = ((h1 * 33) ^ c) >>> 0;
+        h2 = ((h2 * 31) + c) >>> 0;
+    }
+    return h1.toString(36) + h2.toString(36) + txt.length.toString(36);
+}
+function lerCacheLinks(){
+    try{ return JSON.parse(localStorage.getItem(CHAVE_CACHE_LINKS)) || {}; }catch(e){ return {}; }
+}
+function guardarLinkNoCache(linkCompleto, curto){
+    try{
+        const cache = lerCacheLinks();
+        cache[hashLink(linkCompleto)] = curto;
+        const chaves = Object.keys(cache);
+        if(chaves.length > 300){ // mantém só os 300 mais recentes
+            chaves.slice(0, chaves.length - 300).forEach(k => delete cache[k]);
+        }
+        localStorage.setItem(CHAVE_CACHE_LINKS, JSON.stringify(cache));
+    }catch(e){ /* cache é opcional */ }
+}
+function linkEncurtadoEmCache(cliente){
+    const linkCompleto = obterLinkClienteCompleto(cliente);
+    if(!linkCompleto) return "";
+    return lerCacheLinks()[hashLink(linkCompleto)] || "";
+}
+
 async function gerarLinkEncurtadoCliente(cliente){
     const linkCompleto = obterLinkClienteCompleto(cliente);
     if(!linkCompleto) return "";
-    const token = TINYURL_TOKEN.trim();
 
+    // 1) já encurtado antes? usa na hora
+    const emCache = lerCacheLinks()[hashLink(linkCompleto)];
+    if(emCache) return emCache;
+
+    // 2) serviço falhou há pouco? não faz o cliente esperar de novo
+    if(Date.now() - encurtadorFalhouEm < 30000) return linkCompleto;
+
+    const token = TINYURL_TOKEN.trim();
     if(token){
         try{
             const resp = await fetchComTimeout("https://api.tinyurl.com/create", {
@@ -3331,19 +3385,53 @@ async function gerarLinkEncurtadoCliente(cliente){
                     "Content-Type": "application/json"
                 },
                 body: JSON.stringify({ url: linkCompleto })
-            }, 5000);
+            }, TEMPO_LIMITE_ENCURTADOR);
             const dados = await resp.json();
-            if(dados.data && dados.data.tiny_url) return dados.data.tiny_url;
+            if(dados.data && dados.data.tiny_url){
+                guardarLinkNoCache(linkCompleto, dados.data.tiny_url);
+                return dados.data.tiny_url;
+            }
         }catch(erro){ /* segue para o fallback abaixo */ }
     }
 
     try{
-        const resp = await fetchComTimeout(`https://is.gd/create.php?format=json&url=${encodeURIComponent(linkCompleto)}`, {}, 5000);
+        const resp = await fetchComTimeout(`https://is.gd/create.php?format=json&url=${encodeURIComponent(linkCompleto)}`, {}, TEMPO_LIMITE_ENCURTADOR);
         const dados = await resp.json();
-        if(dados.shorturl) return dados.shorturl;
+        if(dados.shorturl){
+            guardarLinkNoCache(linkCompleto, dados.shorturl);
+            return dados.shorturl;
+        }
     }catch(erro){ /* segue para o retorno abaixo */ }
 
+    encurtadorFalhouEm = Date.now();
     return linkCompleto; // não foi possível encurtar: usa o link completo mesmo assim
+}
+
+/* Pré-gera, em segundo plano, os links dos clientes que aparecem no dashboard
+   (vencendo / venceram ontem). Assim, ao clicar em Lembrar ou Cobrar, o link
+   já está pronto e a mensagem abre quase instantaneamente. */
+let prefetchLinksRodando = false;
+async function prepararLinksDashboard(){
+    if(prefetchLinksRodando) return;
+    prefetchLinksRodando = true;
+    try{
+        const limite = obterDiasLembreteDashboard();
+        const fila = clientes.filter(c => {
+            const d = calcularDias_RestantesSeguro(c);
+            return d !== null && ((d >= 0 && d < limite) || d === -1);
+        });
+        for(const c of fila){
+            if(linkEncurtadoEmCache(c)) continue;
+            if(!obterLinkClienteCompleto(c)) continue;
+            await gerarLinkEncurtadoCliente(c);
+            await new Promise(r => setTimeout(r, 1200)); // respeita o limite do serviço
+            if(Date.now() - encurtadorFalhouEm < 30000) break; // serviço fora: para
+        }
+    }catch(e){ /* melhor esforço */ }
+    prefetchLinksRodando = false;
+}
+function calcularDias_RestantesSeguro(c){
+    try{ return calcularDiasRestantes(c.vencimento); }catch(e){ return null; }
 }
 
 async function enviarMensagemRenovacao(cliente){
@@ -5914,6 +6002,9 @@ function atualizarDashboard(){
     document.getElementById("lucroTotal").innerHTML = moedaCentavos(lucro);
     document.getElementById("clientesAtivos").innerHTML = ativos;
     document.getElementById("clientesVencendo").innerHTML = vencendo;
+
+    // Deixa os links encurtados prontos em segundo plano (envio mais rápido)
+    setTimeout(prepararLinksDashboard, 500);
 
     // Se o histórico estiver aberto, mantém a lista atualizada em tempo real
     let boxHistoricoLucro = document.getElementById("historicoLucroBox");
