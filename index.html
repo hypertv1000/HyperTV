@@ -2396,6 +2396,7 @@ function formatarValorComDesconto(valorOriginal, desconto){
 }
 
 async function enviarMensagemVencido(cliente){
+    const janelaWpp = abrirJanelaWhatsApp();
     let config = JSON.parse(localStorage.getItem("configuracoes")) || {};
     let chavePix = config.pixChave || "";
     let nomePix = config.pixNome || "";
@@ -2410,7 +2411,8 @@ async function enviarMensagemVencido(cliente){
     let valorNumericoCobranca = matchValorCobranca ? parseFloat(matchValorCobranca[1].replace(",",".")) || 0 : 0;
     let descontoCobranca = cliente.descontoIndicacao || 0;
 
-    let linkCliente = await gerarLinkEncurtadoCliente(cliente);
+    let linkCliente = "";
+    try{ linkCliente = await gerarLinkEncurtadoCliente(cliente); }catch(e){ linkCliente = ""; }
     let template = (config.modeloCobranca && config.modeloCobranca.trim()) ? config.modeloCobranca : MODELO_COBRANCA_PADRAO;
     let mensagem = preencherTemplate(template, {
         nome: primeiroNome(cliente.nome),
@@ -2428,7 +2430,7 @@ async function enviarMensagemVencido(cliente){
     });
     // Se {link}/{areacliente} ficou vazio (link desativado), evita linhas em branco sobrando.
     mensagem = mensagem.replace(/\n{3,}/g, "\n\n").trimEnd();
-    window.open(`https://wa.me/${cliente.whatsapp}?text=${encodeURIComponent(mensagem)}`, "_blank");
+    enviarParaJanelaWhatsApp(janelaWpp, `https://wa.me/${cliente.whatsapp}?text=${encodeURIComponent(mensagem)}`);
 }
 
 function limparWhatsapp(campo){
@@ -2550,6 +2552,7 @@ function mostrarSucesso(texto){
 }
 
 async function enviarMensagemAtivacao(cliente){
+    const janelaWpp = abrirJanelaWhatsApp();
     let valor = "";
     let match = (cliente.plano || "").match(/R\$\s*([\d.,]+)/);
     if(match) valor = match[1];
@@ -2557,7 +2560,8 @@ async function enviarMensagemAtivacao(cliente){
     let config = JSON.parse(localStorage.getItem("configuracoes")) || {};
     let promocao = (config.textoPromocao || "").trim();
     let rodape = (config.textoRodape || "").trim();
-    let linkCliente = await gerarLinkEncurtadoCliente(cliente);
+    let linkCliente = "";
+    try{ linkCliente = await gerarLinkEncurtadoCliente(cliente); }catch(e){ linkCliente = ""; }
     let template = (config.modeloAtivacao && config.modeloAtivacao.trim()) ? config.modeloAtivacao : MODELO_ATIVACAO_PADRAO;
     let mensagem = preencherTemplate(template, {
         nome: primeiroNome(cliente.nome),
@@ -2576,7 +2580,7 @@ async function enviarMensagemAtivacao(cliente){
         let obsFormatado = cliente.obs.replace(/\\n/g,"\n");
         mensagem += `\n~~~~~~~~~~~~~~~~~~\n${obsFormatado}`;
     }
-    window.open(`https://wa.me/${cliente.whatsapp}?text=${encodeURIComponent(mensagem)}`, "_blank");
+    enviarParaJanelaWhatsApp(janelaWpp, `https://wa.me/${cliente.whatsapp}?text=${encodeURIComponent(mensagem)}`);
 }
 
 async function exportarClientesExcel(){
@@ -3293,6 +3297,26 @@ function obterLinkClienteCompleto(cliente){
     return `${urlPortal}?d=${codigo}`;
 }
 
+// Abre a aba do WhatsApp NA HORA do clique (antes de qualquer espera de rede),
+// porque os navegadores bloqueiam janelas abertas depois de um await.
+// Depois, quando a mensagem estiver pronta, a mesma aba é direcionada ao WhatsApp.
+function abrirJanelaWhatsApp(){
+    try{ return window.open("", "_blank"); }catch(e){ return null; }
+}
+function enviarParaJanelaWhatsApp(janela, url){
+    if(janela && !janela.closed){ janela.location.href = url; return true; }
+    const nova = window.open(url, "_blank");
+    if(nova) return true;
+    window.location.href = url;
+    return true;
+}
+function fetchComTimeout(url, opcoes, ms){
+    const ctrl = new AbortController();
+    const t = setTimeout(() => ctrl.abort(), ms || 5000);
+    return fetch(url, Object.assign({}, opcoes || {}, { signal: ctrl.signal }))
+        .finally(() => clearTimeout(t));
+}
+
 async function gerarLinkEncurtadoCliente(cliente){
     const linkCompleto = obterLinkClienteCompleto(cliente);
     if(!linkCompleto) return "";
@@ -3300,21 +3324,21 @@ async function gerarLinkEncurtadoCliente(cliente){
 
     if(token){
         try{
-            const resp = await fetch("https://api.tinyurl.com/create", {
+            const resp = await fetchComTimeout("https://api.tinyurl.com/create", {
                 method: "POST",
                 headers: {
                     "Authorization": `Bearer ${token}`,
                     "Content-Type": "application/json"
                 },
                 body: JSON.stringify({ url: linkCompleto })
-            });
+            }, 5000);
             const dados = await resp.json();
             if(dados.data && dados.data.tiny_url) return dados.data.tiny_url;
         }catch(erro){ /* segue para o fallback abaixo */ }
     }
 
     try{
-        const resp = await fetch(`https://is.gd/create.php?format=json&url=${encodeURIComponent(linkCompleto)}`);
+        const resp = await fetchComTimeout(`https://is.gd/create.php?format=json&url=${encodeURIComponent(linkCompleto)}`, {}, 5000);
         const dados = await resp.json();
         if(dados.shorturl) return dados.shorturl;
     }catch(erro){ /* segue para o retorno abaixo */ }
@@ -5851,6 +5875,13 @@ function atualizarDashboard(){
             onclick="abrirModalRenovacao(${indexReal})">
             🔄 Renovar
         </button>
+        ${foiLembrado(cliente.whatsapp)
+            ? `<button class="btn-reativar-lembrete" title="Reativar o botão Lembrar" aria-label="Reativar o botão Lembrar"
+            style="background:#475569;color:white;padding:10px 12px;border:none;border-radius:10px;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;"
+            onclick="reativarLembrete(${indexReal})">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-3-6.7"/><polyline points="21 3 21 9 15 9"/></svg>
+        </button>`
+            : ``}
     </div>
 </div>`;
         }
@@ -5991,11 +6022,23 @@ function foiLembrado(whatsapp){
     return localStorage.getItem("lembrete_" + whatsapp) === hoje;
 }
 
-function enviarLembreteComMarca(index){
+async function enviarLembreteComMarca(index){
     let cliente = clientes[index];
     if(!cliente) return;
-    enviarLembrete(index);
+    // enviarLembrete abre a aba do WhatsApp de forma síncrona (dentro do clique)
+    // e só marca como "Lembrado" depois que a mensagem foi realmente enviada.
+    let enviado = false;
+    try{ enviado = await enviarLembrete(index); }catch(e){ enviado = false; }
+    if(!enviado) return;
     registrarLembrete(cliente.whatsapp);
+    atualizarDashboard();
+}
+
+// Reativa o botão "Lembrar" de um cliente que já foi marcado como "Lembrado".
+function reativarLembrete(index){
+    let cliente = clientes[index];
+    if(!cliente) return;
+    localStorage.removeItem("lembrete_" + cliente.whatsapp);
     atualizarDashboard();
 }
 
@@ -6009,7 +6052,8 @@ function saudacaoBrasileira(){
 
 async function enviarLembrete(index){
     let cliente = clientes[index];
-    if(!cliente) return;
+    if(!cliente) return false;
+    const janelaWpp = abrirJanelaWhatsApp();
     let nome = primeiroNome(cliente.nome);
     let whatsapp = cliente.whatsapp;
     let plano = cliente.plano;
@@ -6032,7 +6076,8 @@ async function enviarLembrete(index){
     let descontoLembrete = cliente.descontoIndicacao || 0;
 
     const saudacao = saudacaoBrasileira();
-    let linkCliente = await gerarLinkEncurtadoCliente(cliente);
+    let linkCliente = "";
+    try{ linkCliente = await gerarLinkEncurtadoCliente(cliente); }catch(e){ linkCliente = ""; }
     let template = (config.modeloLembrete && config.modeloLembrete.trim()) ? config.modeloLembrete : MODELO_LEMBRETE_PADRAO;
     let mensagem = preencherTemplate(template, {
         nome: nome,
@@ -6050,7 +6095,8 @@ async function enviarLembrete(index){
     });
     // Se {link}/{areacliente} ficou vazio (link desativado), evita linhas em branco sobrando.
     mensagem = mensagem.replace(/\n{3,}/g, "\n\n").trimEnd();
-    window.open(`https://wa.me/${whatsapp}?text=${encodeURIComponent(mensagem)}`, "_blank");
+    enviarParaJanelaWhatsApp(janelaWpp, `https://wa.me/${whatsapp}?text=${encodeURIComponent(mensagem)}`);
+    return true;
 }
 
 function salvarConfiguracoes(){
