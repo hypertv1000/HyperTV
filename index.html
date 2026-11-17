@@ -1925,6 +1925,35 @@ textarea{
 
         <div class="config-card">
             <div class="config-card-header" onclick="toggleConfigCard(this)">
+                <div class="config-card-header-titulo">☁️ Sincronização em Nuvem</div>
+                <span class="seta-config">▼</span>
+            </div>
+            <div class="config-card-body">
+                <div class="config-card-body-interno">
+                    <p style="color:#94a3b8; font-size:13px; margin-bottom:10px; line-height:1.5;">
+                        Cole aqui o link do seu Apps Script (Google Sheets). A sincronização é <b>manual</b> (exceto ao tocar em Renovar, que envia na hora):
+                        use <b>Enviar para Nuvem</b> para gravar na planilha os dados deste aparelho e
+                        <b>Puxar da Nuvem</b> para trazer os dados da planilha para cá. Fora isso, nada é enviado nem
+                        buscado automaticamente. O passo a passo de como gerar o link está no arquivo
+                        "Codigo_AppsScript_GestorClientes.gs".
+                    </p>
+                    <div style="display:flex; gap:8px;">
+                        <input type="text" id="inputSheetsUrlNuvem" placeholder="Cole aqui a URL do Apps Script (termina em /exec)" style="flex:1;">
+                        <button type="button" class="btn-edit btn-icon" id="btnAlternarLinkNuvem" onclick="alternarEdicaoLinkNuvem()" title="Ver/alterar link">✏️</button>
+                    </div>
+                    <button class="btn-add" style="width:100%; margin-top:8px;" onclick="salvarUrlSheetsUI()">💾 Salvar Link</button>
+                    <div style="display:flex; gap:8px; margin-top:8px; flex-wrap:wrap;">
+                        <button class="btn-add" style="flex:1;" onclick="enviarParaNuvemManual()">⬆️ Enviar à Nuvem</button>
+                        <button class="btn-edit" style="flex:1;" onclick="sincronizarNuvemManual()">⬇️ Puxar da Nuvem</button>
+                    </div>
+                    <button class="btn-delete" style="width:100%; margin-top:8px;" onclick="desconectarNuvem()">🔌 Desconectar da Nuvem</button>
+                    <div id="statusSincronizacaoNuvem" style="color:#94a3b8; font-size:12px; margin-top:10px;"></div>
+                </div>
+            </div>
+        </div>
+
+        <div class="config-card">
+            <div class="config-card-header" onclick="toggleConfigCard(this)">
                 <div class="config-card-header-titulo">💳 Dados PIX</div>
                 <span class="seta-config">▼</span>
             </div>
@@ -3094,7 +3123,7 @@ function definirCreditosRapido(qtd){
     atualizarValorRenovacaoRevenda();
 }
 
-function renovarCliente(){
+async function renovarCliente(){
     if(clienteRenovacao === null) return;
     let cliente = clientes[clienteRenovacao];
 
@@ -3140,8 +3169,15 @@ function renovarCliente(){
         salvar();
         renderizar();
         atualizarDashboard();
-        enviarMensagemRenovacaoRevenda({ ...cliente, nome: nomeLucro }, creditos, valorTotal);
         fecharModalRenovacao();
+        // Espera (no máx. 2,5s) o envio à nuvem antes de sair para o WhatsApp,
+        // senão a navegação cancelaria o envio.
+        mostrarCarregandoWhatsApp(true);
+        try{
+            if(getSheetsUrlNuvem()) await comLimiteDeTempo(nuvemPush(false), 2500);
+        }catch(e){}
+        mostrarCarregandoWhatsApp(false);
+        enviarMensagemRenovacaoRevenda({ ...cliente, nome: nomeLucro }, creditos, valorTotal);
         return;
     }
 
@@ -3211,13 +3247,27 @@ function renovarCliente(){
     // A mensagem de renovação ainda enxerga o desconto pendente do cliente
     // (usado para já mostrar o valor com desconto). Só depois dela zeramos
     // o campo, garantindo que ele valha só para esta renovação.
-    enviarMensagemRenovacao(clientes[clienteRenovacao]);
-    if(descontoAplicadoRenov > 0){
-        clientes[clienteRenovacao].descontoIndicacao = 0;
+    const clienteMsgRenov = clientes[clienteRenovacao];
+    const indiceRenov = clienteRenovacao;
+    fecharModalRenovacao();
+    mostrarCarregandoWhatsApp(true);
+    // Envio à nuvem e geração do link rodam juntos; a mensagem só sai para o
+    // WhatsApp (na mesma aba) depois do envio terminar ou de 2,5s.
+    const envioNuvemRenov = getSheetsUrlNuvem()
+        ? comLimiteDeTempo(nuvemPush(false).catch(()=>{}), 2500)
+        : Promise.resolve();
+    try{
+        await enviarMensagemRenovacao(clienteMsgRenov, envioNuvemRenov);
+    } finally {
+        mostrarCarregandoWhatsApp(false);
+    }
+    // A navegação para o WhatsApp só acontece depois deste trecho rodar,
+    // então o desconto é zerado e salvo antes de a página sair.
+    if(descontoAplicadoRenov > 0 && clientes[indiceRenov]){
+        clientes[indiceRenov].descontoIndicacao = 0;
         salvar();
         renderizar();
     }
-    fecharModalRenovacao();
 }
 
 /* ══════════════════════════════════════════════
@@ -3296,6 +3346,40 @@ function obterLinkClienteCompleto(cliente){
     const codigo = codificarLinkCliente(cliente.nome, planoNome, valor, cliente.vencimento, cliente.usuario, cliente.senha);
     return `${urlPortal}?d=${codigo}`;
 }
+
+// Tela "Preparando mensagem..." mostrada por cima do site enquanto a
+// renovação é enviada para a nuvem (e o link é preparado), antes de ir
+// para o WhatsApp.
+function mostrarCarregandoWhatsApp(mostrar){
+    let el = document.getElementById("overlayCarregandoWhatsApp");
+    if(!mostrar){ if(el) el.remove(); return; }
+    if(el) return;
+    el = document.createElement("div");
+    el.id = "overlayCarregandoWhatsApp";
+    el.style.cssText = "position:fixed;inset:0;z-index:99999;display:flex;align-items:center;justify-content:center;padding:24px;background:rgba(11,20,26,0.92);";
+    el.innerHTML = '<style>@keyframes girarWpp{to{transform:rotate(360deg)}}</style>'
+        + '<div style="text-align:center;color:#e9edef;max-width:320px;font-family:inherit;">'
+        + '<div style="width:48px;height:48px;margin:0 auto 20px;border:4px solid rgba(37,211,102,0.25);border-top-color:#25D366;border-radius:50%;animation:girarWpp 0.8s linear infinite;"></div>'
+        + '<div style="font-size:17px;font-weight:600;margin-bottom:8px;">Preparando mensagem no WhatsApp...</div>'
+        + '<div style="font-size:13px;color:#8696a0;">Só um instante</div></div>';
+    document.body.appendChild(el);
+}
+
+// Abre o link NA MESMA ABA (em vez de abrir uma aba nova). Quando o link abre
+// o app do WhatsApp, o navegador do celular costuma fechar a aba nova — e o
+// site ia junto. Na mesma aba, o site continua no histórico e é só voltar.
+function abrirLinkNaMesmaAba(url){
+    window.location.href = url;
+}
+function comLimiteDeTempo(promessa, ms, valorPadrao){
+    return Promise.race([
+        promessa,
+        new Promise(resolve => setTimeout(() => resolve(valorPadrao), ms))
+    ]);
+}
+// Ao voltar do WhatsApp (botão voltar / página restaurada), nunca deixa a
+// tela de "Preparando mensagem..." presa por cima do site.
+window.addEventListener("pageshow", function(){ mostrarCarregandoWhatsApp(false); });
 
 // Abre a aba do WhatsApp NA HORA do clique (antes de qualquer espera de rede),
 // porque os navegadores bloqueiam janelas abertas depois de um await.
@@ -3434,7 +3518,7 @@ function calcularDias_RestantesSeguro(c){
     try{ return calcularDiasRestantes(c.vencimento); }catch(e){ return null; }
 }
 
-async function enviarMensagemRenovacao(cliente){
+async function enviarMensagemRenovacao(cliente, aguardarAntes){
     let valorNumerico = 0;
     let config = JSON.parse(localStorage.getItem("configuracoes")) || {};
     let promocao = config.textoPromocao || "";
@@ -3475,7 +3559,8 @@ async function enviarMensagemRenovacao(cliente){
         let obsFormatado = cliente.obs.replace(/\\n/g, "\n");
         mensagem += `\n~~~~~~~~~~~~~~~~~~\n${obsFormatado}`;
     }
-    window.open(`https://wa.me/${cliente.whatsapp}?text=${encodeURIComponent(mensagem)}`, "_blank");
+    if(aguardarAntes){ try{ await aguardarAntes; }catch(e){} }
+    abrirLinkNaMesmaAba(`https://wa.me/${cliente.whatsapp}?text=${encodeURIComponent(mensagem)}`);
 }
 
 function configurarUploadLogo(){
@@ -4841,7 +4926,7 @@ function enviarMensagemRenovacaoRevenda(cliente, creditos, valorTotal){
 👤 Cliente: ${primeiroNome(cliente.nome)}
 🔸 Créditos adicionados: ${creditos}
 🔸 Valor: ${moeda(valorTotal)}`;
-    window.open(`https://wa.me/${cliente.whatsapp}?text=${encodeURIComponent(mensagem)}`, "_blank");
+    abrirLinkNaMesmaAba(`https://wa.me/${cliente.whatsapp}?text=${encodeURIComponent(mensagem)}`);
 }
 
 // ===== Campo "Valor recebido": fica oculto por padrão (só quem sabe do
@@ -6534,6 +6619,293 @@ function congelarLucroHistoricoAntigo(){
     if(alterou) salvar();
 }
 
+/* ═══════════════════════════════════════════════════════════
+   SINCRONIZAÇÃO EM NUVEM (Google Sheets via Apps Script) — MANUAL
+   ═══════════════════════════════════════════════════════════
+   Guarda em nuvem uma cópia dos mesmos dados do "Backup Completo"
+   (clientes, planos, servidores, configurações, histórico de lucro e
+   preferências). A sincronização é 100% manual, pelas Configurações:
+     • "Enviar para Nuvem": grava na planilha os dados DESTE aparelho
+       (substitui o que estava na nuvem).
+     • "Puxar da Nuvem": traz os dados da planilha para ESTE aparelho
+       (substitui o que estava aqui).
+   Única exceção: ao tocar em "Renovar", a renovação é enviada para a
+   nuvem automaticamente (espera até 2,5s e então abre o WhatsApp).
+   Nada mais é enviado ou buscado sozinho.
+*/
+const CHAVE_SHEETS_URL_NUVEM = "gestorClientes_sheetsUrl";
+const CHAVE_NUVEM_PENDENTE = "gestorClientes_nuvemPendente";
+// Se quiser que todo mundo que abrir este mesmo arquivo já use a mesma
+// planilha, cole aqui a URL do seu Apps Script (termina em /exec). Deixe em
+// branco ('') para que cada aparelho configure o próprio link pelas Configurações.
+const SHEETS_URL_PADRAO_NUVEM = "https://script.google.com/macros/s/AKfycbw3KlptIAZvw5Tx-EwLu8_Pw2qXDxQSCijkyvsrhF8lbXXiHetbCN1rDF7pgPrxx65J/exec";
+// Chaves do localStorage que contam como "alteração ainda não enviada".
+const CHAVES_SINCRONIZAVEIS_NUVEM = ["clientes","planos","servidores","configuracoes","historicoLucro","servidorPadrao","itensPorPagina","modoCompacto","diasLembreteDashboard"];
+
+let sincronizandoNuvemAgora = false;
+let ultimaSincronizacaoNuvemOk = null;
+let aplicandoDadosDaNuvem = false; // evita marcar como "pendente" o que acabou de vir da nuvem
+let editandoLinkNuvem = false; // true enquanto o campo de link está desbloqueado para colar/ver a URL
+
+function getSheetsUrlNuvem(){
+    try{ return localStorage.getItem(CHAVE_SHEETS_URL_NUVEM) || SHEETS_URL_PADRAO_NUVEM || ""; }
+    catch(e){ return SHEETS_URL_PADRAO_NUVEM || ""; }
+}
+function salvarUrlSheetsNuvem(url){
+    try{ localStorage.setItem(CHAVE_SHEETS_URL_NUVEM, (url || "").trim()); }catch(e){}
+}
+function salvarUrlSheetsUI(){
+    const campo = document.getElementById("inputSheetsUrlNuvem");
+    if(!campo) return;
+    // Se o campo está mascarado (modo "oculto") e já existe um link salvo,
+    // o texto exibido são só bolinhas — não é a URL real.
+    if(!editandoLinkNuvem && getSheetsUrlNuvem()){
+        mostrarSucesso("🔗 O link já está salvo. Use Enviar ou Puxar da Nuvem para sincronizar.");
+        return;
+    }
+    salvarUrlSheetsNuvem(campo.value);
+    editandoLinkNuvem = false;
+    const btn = document.getElementById("btnAlternarLinkNuvem");
+    if(btn) btn.textContent = "✏️";
+    atualizarStatusSincronizacaoNuvem();
+    mostrarSucesso("🔗 Link salvo! Use Enviar ou Puxar da Nuvem para sincronizar.");
+}
+
+// Alterna entre mostrar o campo mascarado (bolinhas, somente leitura) e
+// liberá-lo para colar/editar um link novo. O link real nunca aparece na
+// tela depois de salvo — fica só no localStorage, usado internamente.
+function alternarEdicaoLinkNuvem(){
+    const campo = document.getElementById("inputSheetsUrlNuvem");
+    const btn = document.getElementById("btnAlternarLinkNuvem");
+    if(!campo) return;
+    editandoLinkNuvem = !editandoLinkNuvem;
+    if(editandoLinkNuvem){
+        campo.value = "";
+        campo.readOnly = false;
+        campo.placeholder = "Cole aqui a nova URL do Apps Script (termina em /exec)";
+        campo.focus();
+        if(btn) btn.textContent = "✖️";
+    } else {
+        if(btn) btn.textContent = "✏️";
+        atualizarStatusSincronizacaoNuvem();
+    }
+}
+function desconectarNuvem(){
+    pedirConfirmacao("Isso remove o link de sincronização deste aparelho (os dados já salvos na nuvem NÃO são apagados). Continuar?", () => {
+        salvarUrlSheetsNuvem("");
+        ultimaSincronizacaoNuvemOk = null;
+        const campo = document.getElementById("inputSheetsUrlNuvem");
+        if(campo) campo.value = "";
+        atualizarStatusSincronizacaoNuvem();
+        mostrarSucesso("🔌 Desconectado da nuvem neste aparelho.");
+    });
+}
+
+// Só MARCA que existem alterações locais ainda não enviadas (para o aviso
+// na tela). Não faz nenhuma requisição de rede.
+function nuvemTemAlteracoesPendentes(){
+    try{ return localStorage.getItem(CHAVE_NUVEM_PENDENTE) === "1"; }catch(e){ return false; }
+}
+function definirAlteracoesPendentesNuvem(valor){
+    try{
+        if(valor) localStorage.setItem(CHAVE_NUVEM_PENDENTE, "1");
+        else localStorage.removeItem(CHAVE_NUVEM_PENDENTE);
+    }catch(e){}
+}
+(function interceptarLocalStorageParaNuvem(){
+    const originalSetItem = localStorage.setItem.bind(localStorage);
+    localStorage.setItem = function(chave, valor){
+        originalSetItem(chave, valor);
+        if(CHAVES_SINCRONIZAVEIS_NUVEM.indexOf(chave) !== -1 && !aplicandoDadosDaNuvem){
+            originalSetItem(CHAVE_NUVEM_PENDENTE, "1");
+            try{ atualizarStatusSincronizacaoNuvem(); }catch(e){}
+        }
+    };
+})();
+
+// Monta o mesmo "pacote" de dados usado no Backup Completo (exportarSistema),
+// para manter os dois formatos compatíveis entre si.
+function montarPayloadNuvem(){
+    return {
+        clientes: JSON.parse(localStorage.getItem("clientes")) || [],
+        planos: JSON.parse(localStorage.getItem("planos")) || [],
+        servidores: JSON.parse(localStorage.getItem("servidores")) || [],
+        servidorPadrao: localStorage.getItem("servidorPadrao") || "",
+        configuracoes: JSON.parse(localStorage.getItem("configuracoes")) || {},
+        historicoLucro: JSON.parse(localStorage.getItem("historicoLucro")) || [],
+        itensPorPagina: localStorage.getItem("itensPorPagina") || "",
+        modoCompacto: localStorage.getItem("modoCompacto") || "",
+        diasLembreteDashboard: localStorage.getItem("diasLembreteDashboard") || "",
+        atualizadoEm: new Date().toISOString()
+    };
+}
+
+// Depois de aplicar dados vindos da nuvem, recarrega as variáveis globais
+// (que foram carregadas do localStorage só uma vez, no início do script) e
+// atualiza a tela inteira.
+function reRenderizarAposSincronizarNuvem(){
+    clientes = JSON.parse(localStorage.getItem("clientes")) || [];
+    planos = JSON.parse(localStorage.getItem("planos")) || [];
+    servidores = JSON.parse(localStorage.getItem("servidores")) || [];
+    historicoLucro = JSON.parse(localStorage.getItem("historicoLucro")) || [];
+    itensPorPagina = parseInt(localStorage.getItem("itensPorPagina")) || itensPorPagina;
+    modoCompacto = localStorage.getItem("modoCompacto") === "1";
+    try{ carregarConfiguracoes(); }catch(e){}
+    try{ sincronizarPlanosFaltantes(); }catch(e){}
+    try{ renderizarServidores(); }catch(e){}
+    try{ renderizarPlanos(); }catch(e){}
+    try{ aplicarModoCompacto(); }catch(e){}
+    try{ carregarDiasLembrete(); }catch(e){}
+    try{ renderizar(); }catch(e){}
+    try{ atualizarDashboard(); }catch(e){}
+}
+
+function atualizarStatusSincronizacaoNuvem(msg){
+    const el = document.getElementById("statusSincronizacaoNuvem");
+    const campo = document.getElementById("inputSheetsUrlNuvem");
+    const urlSalva = getSheetsUrlNuvem();
+    // Enquanto não estiver em modo de edição, o campo nunca mostra a URL
+    // real — só bolinhas (se já houver link salvo) ou vazio (se não houver).
+    if(campo && !editandoLinkNuvem){
+        campo.value = urlSalva ? "•".repeat(28) : "";
+        campo.readOnly = !!urlSalva;
+    }
+    if(!el) return;
+    if(msg){ el.textContent = msg; return; }
+    if(!urlSalva){ el.textContent = "Nenhum link configurado — os dados ficam só neste aparelho."; return; }
+    let texto = ultimaSincronizacaoNuvemOk
+        ? ("✅ Última sincronização às " + ultimaSincronizacaoNuvemOk.toLocaleTimeString("pt-BR"))
+        : "Ainda não sincronizado nesta sessão.";
+    if(nuvemTemAlteracoesPendentes()){
+        texto += " — ⚠️ há alterações neste aparelho que ainda não foram enviadas para a nuvem.";
+    }
+    el.textContent = texto;
+}
+
+function mensagemErroSincronizacaoNuvem(e){
+    const msg = String((e && e.message) || e || "");
+    if(msg.indexOf("resposta_nao_json") === 0){
+        return "⚠️ O link não respondeu como esperado. Confira: (1) a implantação está com acesso \"Qualquer pessoa\"; (2) o link colado termina em /exec; (3) foi feita uma nova implantação após editar o script.";
+    }
+    if(msg.indexOf("Failed to fetch") > -1 || msg.indexOf("NetworkError") > -1){
+        return "⚠️ Não foi possível conectar. Verifique sua internet e se o link está correto.";
+    }
+    return "⚠️ Falha ao sincronizar: " + msg;
+}
+
+// PUXAR DA NUVEM — busca os dados da planilha e substitui os deste aparelho.
+// Só roda quando o usuário clica no botão (e confirma).
+async function nuvemPull(avisar){
+    const url = getSheetsUrlNuvem();
+    if(!url){
+        atualizarStatusSincronizacaoNuvem();
+        if(avisar) mostrarAlerta("Cole e salve o link do Apps Script antes de sincronizar.", "erro", "Sem link");
+        return false;
+    }
+    if(sincronizandoNuvemAgora) return false;
+    sincronizandoNuvemAgora = true;
+    atualizarStatusSincronizacaoNuvem("🔄 Puxando dados da nuvem...");
+    try{
+        const resp = await fetch(url + (url.indexOf("?") > -1 ? "&" : "?") + "t=" + Date.now());
+        const texto = await resp.text();
+        let data;
+        try{ data = JSON.parse(texto); }
+        catch(eParse){ throw new Error("resposta_nao_json:" + resp.status); }
+        if(!(data && data.ok)) throw new Error((data && data.erro) || "resposta inválida");
+
+        const dadosNuvem = data.dados || {};
+        const nuvemTemClientes = Array.isArray(dadosNuvem.clientes) && dadosNuvem.clientes.length > 0;
+        // Proteção contra perda de dados: nuvem vazia nunca apaga os dados locais.
+        if(!nuvemTemClientes){
+            atualizarStatusSincronizacaoNuvem("⚠️ A nuvem está vazia — nada foi alterado neste aparelho.");
+            if(avisar) mostrarAlerta("A planilha na nuvem está vazia, então nada foi puxado e seus dados locais foram mantidos. Use \"Enviar para Nuvem\" para gravar os dados deste aparelho.", "erro", "Nuvem vazia");
+            return false;
+        }
+
+        aplicandoDadosDaNuvem = true;
+        try{
+            localStorage.setItem("clientes", JSON.stringify(dadosNuvem.clientes || []));
+            localStorage.setItem("planos", JSON.stringify(dadosNuvem.planos || []));
+            localStorage.setItem("servidores", JSON.stringify(dadosNuvem.servidores || []));
+            localStorage.setItem("servidorPadrao", dadosNuvem.servidorPadrao || "");
+            localStorage.setItem("configuracoes", JSON.stringify(dadosNuvem.configuracoes || {}));
+            localStorage.setItem("historicoLucro", JSON.stringify(dadosNuvem.historicoLucro || []));
+            if(dadosNuvem.itensPorPagina) localStorage.setItem("itensPorPagina", dadosNuvem.itensPorPagina);
+            if(dadosNuvem.modoCompacto !== undefined && dadosNuvem.modoCompacto !== "") localStorage.setItem("modoCompacto", dadosNuvem.modoCompacto);
+            if(dadosNuvem.diasLembreteDashboard) localStorage.setItem("diasLembreteDashboard", dadosNuvem.diasLembreteDashboard);
+        } finally {
+            aplicandoDadosDaNuvem = false;
+        }
+        definirAlteracoesPendentesNuvem(false);
+        ultimaSincronizacaoNuvemOk = new Date();
+        atualizarStatusSincronizacaoNuvem();
+        reRenderizarAposSincronizarNuvem();
+        if(avisar) mostrarSucesso("✅ Dados puxados da nuvem!");
+        return true;
+    }catch(e){
+        console.error("Falha ao puxar da nuvem:", e);
+        atualizarStatusSincronizacaoNuvem(mensagemErroSincronizacaoNuvem(e));
+        if(avisar) mostrarAlerta(mensagemErroSincronizacaoNuvem(e), "erro", "Falha ao puxar da nuvem");
+        return false;
+    } finally {
+        sincronizandoNuvemAgora = false;
+    }
+}
+
+// ENVIAR PARA NUVEM — grava na planilha os dados deste aparelho.
+// Só roda quando o usuário clica no botão (e confirma).
+async function nuvemPush(avisar){
+    const url = getSheetsUrlNuvem();
+    if(!url){
+        atualizarStatusSincronizacaoNuvem();
+        if(avisar) mostrarAlerta("Cole e salve o link do Apps Script antes de sincronizar.", "erro", "Sem link");
+        return false;
+    }
+    if(sincronizandoNuvemAgora) return false;
+    sincronizandoNuvemAgora = true;
+    atualizarStatusSincronizacaoNuvem("🔄 Enviando dados para a nuvem...");
+    try{
+        const payload = montarPayloadNuvem();
+        // Envia como texto puro (não "application/json") para evitar bloqueio
+        // de CORS pelo navegador — o Apps Script lê e interpreta o JSON normalmente.
+        const resp = await fetch(url, { method: "POST", body: JSON.stringify(payload) });
+        const texto = await resp.text();
+        let data;
+        try{ data = JSON.parse(texto); }
+        catch(eParse){ throw new Error("resposta_nao_json:" + resp.status); }
+        if(!(data && data.ok)) throw new Error((data && data.erro) || "resposta inválida");
+        definirAlteracoesPendentesNuvem(false);
+        ultimaSincronizacaoNuvemOk = new Date();
+        atualizarStatusSincronizacaoNuvem();
+        if(avisar) mostrarSucesso("✅ Dados enviados para a nuvem!");
+        return true;
+    }catch(e){
+        console.error("Falha ao enviar para a nuvem:", e);
+        atualizarStatusSincronizacaoNuvem(mensagemErroSincronizacaoNuvem(e));
+        if(avisar) mostrarAlerta(mensagemErroSincronizacaoNuvem(e), "erro", "Falha ao enviar para a nuvem");
+        return false;
+    } finally {
+        sincronizandoNuvemAgora = false;
+    }
+}
+
+function enviarParaNuvemManual(){
+    if(!getSheetsUrlNuvem()){ nuvemPush(true); return; }
+    const qtd = (JSON.parse(localStorage.getItem("clientes")) || []).length;
+    const aviso = qtd === 0
+        ? "⚠️ Este aparelho NÃO tem nenhum cliente. Enviar agora vai deixar a nuvem vazia. Tem certeza?"
+        : "Isso vai substituir os dados que estão na nuvem pelos dados deste aparelho (" + qtd + " cliente(s)). Continuar?";
+    pedirConfirmacao(aviso, () => { nuvemPush(true); });
+}
+
+function sincronizarNuvemManual(){
+    if(!getSheetsUrlNuvem()){ nuvemPull(true); return; }
+    const aviso = nuvemTemAlteracoesPendentes()
+        ? "⚠️ Há alterações neste aparelho que NÃO foram enviadas para a nuvem. Puxar agora vai substituí-las pelos dados da nuvem e elas serão perdidas. Continuar?"
+        : "Isso vai substituir os dados deste aparelho pelos dados que estão na nuvem. Continuar?";
+    pedirConfirmacao(aviso, () => { nuvemPull(true); });
+}
+
 document.addEventListener("DOMContentLoaded", function(){
     try{
         carregarConfiguracoes();
@@ -6561,6 +6933,20 @@ document.addEventListener("DOMContentLoaded", function(){
         verificarAlteracoesConfiguracao();
         // Resumo diário (leve atraso para dados já estarem prontos)
         setTimeout(verificarResumoDiario, 400);
+        // Sincronização em nuvem 100% manual: só atualiza o texto de status.
+        atualizarStatusSincronizacaoNuvem();
+        // Restauração automática: SÓ quando este aparelho está vazio (ex: cache
+        // limpo), há link configurado e não existem alterações locais pendentes.
+        // Se houver qualquer cliente aqui, nunca puxa nem sobrescreve.
+        try{
+            const aparelhoVazio = (JSON.parse(localStorage.getItem("clientes")) || []).length === 0;
+            if(aparelhoVazio && getSheetsUrlNuvem() && !nuvemTemAlteracoesPendentes() && !sessionStorage.getItem("nuvemAutoTentada")){
+                sessionStorage.setItem("nuvemAutoTentada", "1");
+                nuvemPull(false).then(ok => {
+                    if(ok) mostrarSucesso("☁️ Aparelho vazio: dados restaurados da nuvem!");
+                });
+            }
+        }catch(e){}
     } catch(erro){
         console.log(erro);
         mostrarAlerta("Erro ao carregar sistema: " + erro.message, "erro");
