@@ -3654,6 +3654,17 @@ function moedaCentavos(valor){
 // Converte uma string "AAAA-MM-DD" em Date no fuso local, evitando o bug
 // de o JS interpretar "AAAA-MM-DD" como UTC (o que pode voltar 1 dia
 // em fusos atrás de UTC, como o horário de Brasília).
+// Converte datas salvas como "YYYY-MM-DD" para Date LOCAL. Usar new Date("YYYY-MM-DD")
+// interpreta como meia-noite UTC, o que no Brasil (UTC-3) cai no DIA/MÊS ANTERIOR
+// (ex: renovar dia 01/12 contava como 30/11 e o lucro/créditos sumiam do mês).
+function dataLocalSegura(v){
+    if(typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v)){
+        let p = v.split("-");
+        return new Date(Number(p[0]), Number(p[1]) - 1, Number(p[2]), 12, 0, 0);
+    }
+    return new Date(v);
+}
+
 function paraDataLocal(dataISO){
     if(!dataISO || !dataISO.includes("-")) return new Date();
     let partes = dataISO.split("-");
@@ -4270,7 +4281,7 @@ function mostrarHistoricoCreditos(index){
         .map((op, posicao) => ({ op, posicao }))
         .filter(({op}) => {
             if(!op.data) return false;
-            let d = new Date(op.data);
+            let d = dataLocalSegura(op.data);
             if(d.getMonth() !== mesAtual || d.getFullYear() !== anoAtual) return false;
             if(filtroSubId && op.subRevendaId !== filtroSubId) return false;
             return true;
@@ -4843,7 +4854,7 @@ function somaCreditosGrupoMes(cliente, mes, ano){
     if(!cliente || !Array.isArray(cliente.historicoCreditos)) return 0;
     return cliente.historicoCreditos.reduce((total, op) => {
         if(!op.data) return total;
-        let d = new Date(op.data);
+        let d = dataLocalSegura(op.data);
         if(d.getMonth() !== mes || d.getFullYear() !== ano) return total;
         return total + (op.creditos || 0);
     }, 0);
@@ -4871,7 +4882,7 @@ function creditosPorSubRevendaMes(cliente, mes, ano){
     if(!cliente || !Array.isArray(cliente.historicoCreditos)) return mapa;
     cliente.historicoCreditos.forEach(op => {
         if(!op.data) return;
-        let d = new Date(op.data);
+        let d = dataLocalSegura(op.data);
         if(d.getMonth() !== mes || d.getFullYear() !== ano) return;
         let chave = op.subRevendaId || op.subRevendaNome || cliente.nome;
         let nome = op.subRevendaNome || cliente.nome;
@@ -5830,7 +5841,7 @@ function atualizarCreditosRevenda(){
         if(ehClienteRevenda(cliente)){
             (cliente.historicoCreditos || []).forEach(op => {
                 if(!op.data) return;
-                let d = new Date(op.data);
+                let d = dataLocalSegura(op.data);
                 let creditos = Number(op.creditos) || 0;
                 registrar(nomeServidor, chaveMes(d.getFullYear(), d.getMonth()), "revenda", creditos);
             });
@@ -5841,7 +5852,7 @@ function atualizarCreditosRevenda(){
         // daquela renovação consome créditos de servidor conforme sua
         // duração (1 mês = 1 crédito, trimestral = 3, semestral = 6, anual = 12...).
         if(!cliente.ultimaRenovacao) return;
-        let d = new Date(cliente.ultimaRenovacao);
+        let d = dataLocalSegura(cliente.ultimaRenovacao);
         let creditos = obterMesesEquivalentes(obterDuracaoPlano(cliente.plano));
         registrar(nomeServidor, chaveMes(d.getFullYear(), d.getMonth()), "cliente", creditos);
 
@@ -5971,7 +5982,7 @@ function atualizarDashboard(){
         // por isso não muda se o custo do servidor mudar depois.
         if(ehClienteRevenda(cliente)){
             (cliente.historicoCreditos || []).forEach(operacao => {
-                let dataOperacao = new Date(operacao.data);
+                let dataOperacao = dataLocalSegura(operacao.data);
                 if(dataOperacao.getMonth() === mesAtual && dataOperacao.getFullYear() === anoAtual){
                     lucro += Number(operacao.lucro) || 0;
                 }
@@ -5992,7 +6003,7 @@ function atualizarDashboard(){
         let historicoCliente = Array.isArray(cliente.historico) ? cliente.historico : [];
         let entradasNoMes = historicoCliente.filter(h => {
             if(!h.data) return false;
-            let d = new Date(h.data);
+            let d = dataLocalSegura(h.data);
             return d.getMonth() === mesAtual && d.getFullYear() === anoAtual;
         });
 
@@ -6004,7 +6015,7 @@ function atualizarDashboard(){
             // renovado no mesmo mês, por exemplo, passou a contar as duas
             // operações, quando só deveria contar uma.
             let ultimaEntradaNoMes = entradasNoMes.reduce((maisRecente, atual) =>
-                new Date(atual.data) >= new Date(maisRecente.data) ? atual : maisRecente
+                dataLocalSegura(atual.data) >= dataLocalSegura(maisRecente.data) ? atual : maisRecente
             );
             if(typeof ultimaEntradaNoMes.lucro === "number"){
                 lucro += ultimaEntradaNoMes.lucro;
@@ -6015,7 +6026,7 @@ function atualizarDashboard(){
             // Sem nenhuma entrada de histórico neste mês (cliente criado
             // antes dessa correção existir, por exemplo) — cai pro cálculo
             // antigo, só pra não perder essa cobertura.
-            let renovacao = new Date(cliente.ultimaRenovacao);
+            let renovacao = dataLocalSegura(cliente.ultimaRenovacao);
             if(renovacao.getMonth() === mesAtual && renovacao.getFullYear() === anoAtual){
                 lucro += calcularLucroClienteLegado(cliente, cliente.plano);
             }
