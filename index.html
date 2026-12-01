@@ -691,6 +691,23 @@ button{
     margin-bottom:5px;
 }
 
+.btn-cobrar-toggle{
+    display:flex; align-items:center; justify-content:space-between;
+    width:100%; background:none; border:none; color:#f87171;
+    font-size:20px; font-weight:bold; cursor:pointer; padding:4px 0;
+}
+.lista-cobrar{ max-height:50vh; overflow-y:auto; flex-direction:column; gap:8px; }
+.linha-cobrar{
+    display:flex; align-items:center; gap:8px;
+    background:#0f172a; border-radius:12px; padding:10px 12px;
+}
+.linha-cobrar-info{ flex:1; min-width:0; cursor:pointer; }
+.linha-cobrar-info .nome{ font-weight:bold; color:white; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.linha-cobrar-info .sub{ font-size:12px; color:#94a3b8; margin-top:2px; }
+.btn-cobrar-mini{ background:#ef4444; color:white; border:none; border-radius:10px; padding:8px 12px; font-weight:bold; cursor:pointer; }
+.btn-renovar-mini{ background:#22c55e; color:white; border:none; border-radius:10px; padding:8px 10px; cursor:pointer; }
+.btn-desfazer-renovacao{ background:#475569; color:white; border:none; border-radius:10px; padding:10px 14px; font-weight:bold; cursor:pointer; }
+
 .lucro-linha{
     display:flex;
     align-items:center;
@@ -1752,9 +1769,11 @@ textarea{
         </h2>
         <div id="listaVencendo"></div>
     </div>
-    <div class="vencimentos-box" id="boxVenceramOntem" style="display:none;">
-        <h2>Venceram ontem</h2>
-        <div id="listaVenceramOntem"></div>
+    <div class="vencimentos-box" id="boxVenceramOntem" style="display:none; padding:14px 20px;">
+        <button type="button" class="btn-cobrar-toggle" onclick="toggleCobrar()">
+            <span id="cobrarTitulo">💸 Cobrar (0)</span><span id="cobrarSeta">▾</span>
+        </button>
+        <div id="listaVenceramOntem" class="lista-cobrar" style="display:none;"></div>
     </div>
 </div>
 
@@ -4192,7 +4211,10 @@ function mostrarHistorico(index){
     if(historico.length === 0){
         conteudo.innerHTML = `<div style="color:#94a3b8;">Nenhuma renovação registrada ainda.</div>`;
     } else {
-        conteudo.innerHTML = [...historico].reverse().map(item => `
+        let ultimaH = historico[historico.length - 1];
+        let btnDesfazer = (!ehClienteRevenda(cliente) && ultimaH && ultimaH.vencimentoAnterior)
+            ? `<button class="btn-desfazer-renovacao" onclick="desfazerUltimaRenovacao(${index})">↩️ Desfazer última renovação</button>` : "";
+        conteudo.innerHTML = btnDesfazer + [...historico].reverse().map(item => `
 <div style="background:#1e293b; border-radius:10px; padding:10px 14px; color:#cbd5e1;">
     <div style="color:#38bdf8; font-weight:bold;">${formatarData(item.data)}</div>
     <div>De: <span>${formatarData(item.vencimentoAnterior)}</span> → Para: <span>${formatarData(item.vencimentoNovo)}</span></div>
@@ -5970,6 +5992,7 @@ function atualizarDashboard(){
     listaOntem.innerHTML = "";
     let boxOntem = document.getElementById("boxVenceramOntem");
     let venceramOntem = 0;
+    let vencidosLista = [];
 
     atualizarCreditosRevenda();
 
@@ -6070,30 +6093,30 @@ function atualizarDashboard(){
 </div>`;
         }
 
-        if(diasRestantes === -1){
-            venceramOntem++;
-            let indexRealOntem = clientes.indexOf(cliente);
-            listaOntem.innerHTML += `
-<div class="card vencido">
-    <div class="nome nome-clicavel" onclick="irParaCliente(${indexRealOntem})">${cliente.nome}</div>
-    <div class="info">⏰ Venceu Ontem</div>
-    <div class="info">📅 ${formatarData(cliente.vencimento)}</div>
-    <div class="info">📦 ${cliente.plano}</div>
-    <div class="acoes" style="margin-top:15px; padding-bottom:8px; display:flex; gap:10px; flex-wrap:wrap;">
-        <button class="btn-lembrete" style="background:#ef4444;"
-            onclick='enviarMensagemVencido(${JSON.stringify(cliente)})'>
-            💸 Cobrar
-        </button>
-        <button class="btn-renovar" style="background:#22c55e;color:white;padding:10px 15px;border:none;border-radius:10px;font-weight:bold;cursor:pointer;"
-            onclick="abrirModalRenovacao(${indexRealOntem})">
-            🔄 Renovar
-        </button>
-    </div>
-</div>`;
+        // Qualquer cliente vencido (não só "ontem") entra na lista Cobrar (x).
+        if(diasRestantes < 0){
+            vencidosLista.push({ cliente, idx: clientes.indexOf(cliente), dias: diasRestantes });
         }
     });
 
+    // Mais recentes primeiro (venceu ontem, depois anteontem...)
+    vencidosLista.sort((a,b) => b.dias - a.dias);
+    venceramOntem = vencidosLista.length;
+    listaOntem.innerHTML = vencidosLista.map(v => {
+        let atraso = Math.abs(v.dias);
+        return `
+<div class="linha-cobrar">
+    <div class="linha-cobrar-info" onclick="irParaCliente(${v.idx})">
+        <div class="nome">${v.cliente.nome}</div>
+        <div class="sub">⏰ há ${atraso} dia${atraso > 1 ? "s" : ""} · ${formatarData(v.cliente.vencimento)}</div>
+    </div>
+    <button class="btn-cobrar-mini" onclick="enviarMensagemVencido(clientes[${v.idx}])">💸 Cobrar</button>
+    <button class="btn-renovar-mini" title="Renovar" onclick="abrirModalRenovacao(${v.idx})">🔄</button>
+</div>`;
+    }).join("");
+    document.getElementById("cobrarTitulo").innerText = `💸 Cobrar (${venceramOntem})`;
     boxOntem.style.display = venceramOntem > 0 ? "flex" : "none";
+    aplicarEstadoCobrar();
 
     document.getElementById("lucroTotal").innerHTML = moedaCentavos(lucro);
     document.getElementById("clientesAtivos").innerHTML = ativos;
@@ -6107,6 +6130,71 @@ function atualizarDashboard(){
     if(boxHistoricoLucro && boxHistoricoLucro.style.display !== "none"){
         renderizarHistoricoLucro();
     }
+}
+
+/* ===== COBRAR (x): lista recolhível de clientes vencidos ===== */
+let cobrarAberto = false;
+function toggleCobrar(){
+    cobrarAberto = !cobrarAberto;
+    aplicarEstadoCobrar();
+}
+function aplicarEstadoCobrar(){
+    let lista = document.getElementById("listaVenceramOntem");
+    let seta = document.getElementById("cobrarSeta");
+    if(lista) lista.style.display = cobrarAberto ? "flex" : "none";
+    if(seta) seta.innerText = cobrarAberto ? "▴" : "▾";
+}
+
+/* ===== DESFAZER ÚLTIMA RENOVAÇÃO (pelo histórico do cliente) ===== */
+function desfazerUltimaRenovacao(index){
+    let cliente = clientes[index];
+    if(!cliente || ehClienteRevenda(cliente)) return;
+    let hist = Array.isArray(cliente.historico) ? cliente.historico : [];
+    let ultima = hist[hist.length - 1];
+    if(!ultima || !ultima.vencimentoAnterior){
+        mostrarAlerta("Não há renovação para desfazer neste cliente.", "aviso");
+        return;
+    }
+    pedirConfirmacao(
+        `Desfazer a renovação de ${formatarData(ultima.data)}? O vencimento volta para ${formatarData(ultima.vencimentoAnterior)} e o lucro dela sai do mês.`,
+        function(){
+            let c = clientes[index];
+            if(!c || !Array.isArray(c.historico) || c.historico.length === 0) return;
+            let entrada = c.historico.pop();
+
+            c.vencimento = entrada.vencimentoAnterior;
+            if(entrada.descontoIndicacao) c.descontoIndicacao = entrada.descontoIndicacao;
+
+            // Remove o lucro lançado (por idOperacao; renovações antigas: nome + dia)
+            let antes = historicoLucro.length;
+            if(entrada.idOperacao){
+                historicoLucro = historicoLucro.filter(mov => mov.idOperacao !== entrada.idOperacao);
+            } else {
+                let nomeAlvo = (c.nome || "").toLowerCase();
+                for(let i = historicoLucro.length - 1; i >= 0; i--){
+                    let mov = historicoLucro[i];
+                    if(mov.idOperacao) continue;
+                    if((mov.data || "").split("T")[0] === entrada.data && (mov.cliente || "").toLowerCase() === nomeAlvo){
+                        historicoLucro.splice(i, 1);
+                        break;
+                    }
+                }
+            }
+            if(historicoLucro.length !== antes){
+                localStorage.setItem("historicoLucro", JSON.stringify(historicoLucro));
+            }
+
+            let anterior = c.historico[c.historico.length - 1];
+            if(anterior) c.ultimaRenovacao = anterior.data; else delete c.ultimaRenovacao;
+
+            salvar();
+            renderizar();
+            atualizarDashboard();
+            mostrarHistorico(index);
+            mostrarSucesso("↩️ Renovação desfeita.");
+        },
+        "↩️ Desfazer renovação"
+    );
 }
 
 /* ===== HISTÓRICO DE MOVIMENTOS DO LUCRO MENSAL (dashboard) ===== */
