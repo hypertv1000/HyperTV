@@ -1677,6 +1677,37 @@ textarea{
     font-size:15px;
     cursor:pointer;
 }
+/* ===== CAMPANHAS ===== */
+.cp-topo{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:16px}
+.cp-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:16px}
+.cp-card{background:#1e293b;border-radius:16px;border-left:4px solid #a855f7;padding:14px 16px;display:flex;flex-direction:column;gap:8px}
+.cp-card.arq{opacity:.55}
+.cp-meta{font-size:13px;color:#94a3b8}
+.cp-in{width:100%;padding:12px;border:none;border-radius:10px;background:#1e293b;color:#fff;font-size:15px}
+textarea.cp-in{min-height:150px;resize:vertical;font-family:inherit}
+.cp-lg{max-width:520px!important}
+.cp-g{background:#334155;color:#cbd5e1;padding:9px 12px;border-radius:10px;font-size:13px}
+.cp-g:disabled,.cp-fila-item button:disabled{opacity:.4;cursor:default}
+.cp-chips{display:flex;gap:6px;flex-wrap:wrap}
+.cp-chips button{background:#334155;color:#38bdf8;padding:5px 9px;font-size:12px;border-radius:8px}
+.cp-prev{background:#0b141a;border-radius:10px;padding:12px;font-size:14px;color:#e9edef;line-height:1.45;max-height:230px;overflow:auto}
+.cp-fila-item{display:flex;align-items:center;gap:10px;background:#1e293b;border-radius:10px;padding:10px 12px}
+.cp-fila-item .inf{flex:1;min-width:0}
+.cp-fila-item .n{font-weight:bold;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cp-fila-item .s{font-size:12px;color:#94a3b8}
+.cp-fila-item.prox{outline:2px solid #38bdf8}
+.cp-fila-item.out{opacity:.5}
+#modalSorteio .modal-box{max-width:520px;text-align:center}
+.sw-relogio{font-size:22px;font-weight:bold;color:#38bdf8;font-variant-numeric:tabular-nums}
+.sw-sub{font-size:13px;color:#94a3b8}
+.sw-lista{max-height:240px;overflow:auto;display:flex;flex-wrap:wrap;gap:6px;justify-content:center;margin-top:8px}
+.sw-lista span{background:#1e293b;padding:5px 10px;border-radius:20px;font-size:13px}
+.sw-count{font-size:90px;font-weight:bold;color:#fff;line-height:1}
+.sw-nome{font-size:24px;min-height:34px;color:#fbbf24;font-weight:bold}
+.sw-ganhador{font-size:32px;font-weight:bold;color:#4ade80;margin:6px 0;animation:swEntra 1s ease}
+@keyframes swEntra{from{opacity:0;transform:scale(.6)}to{opacity:1;transform:scale(1)}}
+.sw-flash{position:fixed;inset:0;background:#fff;opacity:0;pointer-events:none;z-index:9500}
+
 </style>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js"></script>
@@ -1714,6 +1745,9 @@ textarea{
     </button>
     <button class="nav-item" id="navClientes" onclick="abrirGuia('clientes')">
         <span class="nav-icone">📺</span>Clientes
+    </button>
+    <button class="nav-item" id="navCampanhas" onclick="abrirGuia('campanhas')">
+        <span class="nav-icone">📣</span>Campanhas
     </button>
     <button class="nav-item" id="navConfiguracoes" onclick="abrirGuia('configuracoes')">
         <span class="nav-icone">⚙️</span>Config.
@@ -2941,6 +2975,7 @@ function exportarSistema(){
         servidorPadrao: localStorage.getItem("servidorPadrao") || "",
         configuracoes: config,
         historicoLucro,
+        campanhas: JSON.parse(localStorage.getItem("campanhas")) || [],
         itensPorPagina: localStorage.getItem("itensPorPagina") || "",
         modoCompacto: localStorage.getItem("modoCompacto") || "",
         diasLembreteDashboard: localStorage.getItem("diasLembreteDashboard") || ""
@@ -3007,6 +3042,7 @@ function importarSistema(event){
                 localStorage.setItem("planos", JSON.stringify(planos));
                 localStorage.setItem("servidores", JSON.stringify(servidores));
                 localStorage.setItem("configuracoes", JSON.stringify(dados.configuracoes || {}));
+                if(Array.isArray(dados.campanhas)){ localStorage.setItem("campanhas", JSON.stringify(dados.campanhas)); campCarregar(); campRender(); }
                 localStorage.setItem("historicoLucro", JSON.stringify(historicoLucro));
                 if(dados.itensPorPagina){
                     itensPorPagina = parseInt(dados.itensPorPagina) || itensPorPagina;
@@ -3144,6 +3180,7 @@ function definirCreditosRapido(qtd){
 
 async function renovarCliente(){
     if(clienteRenovacao === null) return;
+    try{ campVerificarEliminacoes(); }catch(e){} // elimina do sorteio quem já estava vencido antes de renovar
     let cliente = clientes[clienteRenovacao];
 
     if(ehClienteRevenda(cliente)){
@@ -5796,7 +5833,7 @@ function abrirGuia(id){
     localStorage.setItem("guiaAtual", id);
 
     document.querySelectorAll(".nav-item").forEach(n => n.classList.remove("ativo"));
-    let mapaNav = {dashboard:"navDashboard", clientes:"navClientes", configuracoes:"navConfiguracoes"};
+    let mapaNav = {dashboard:"navDashboard", clientes:"navClientes", configuracoes:"navConfiguracoes", campanhas:"navCampanhas"};
     let navAtivo = mapaNav[id] ? document.getElementById(mapaNav[id]) : null;
     if(navAtivo) navAtivo.classList.add("ativo");
 
@@ -6740,7 +6777,7 @@ const CHAVE_NUVEM_PENDENTE = "gestorClientes_nuvemPendente";
 // branco ('') para que cada aparelho configure o próprio link pelas Configurações.
 const SHEETS_URL_PADRAO_NUVEM = "https://script.google.com/macros/s/AKfycbw3KlptIAZvw5Tx-EwLu8_Pw2qXDxQSCijkyvsrhF8lbXXiHetbCN1rDF7pgPrxx65J/exec";
 // Chaves do localStorage que contam como "alteração ainda não enviada".
-const CHAVES_SINCRONIZAVEIS_NUVEM = ["clientes","planos","servidores","configuracoes","historicoLucro","servidorPadrao","itensPorPagina","modoCompacto","diasLembreteDashboard"];
+const CHAVES_SINCRONIZAVEIS_NUVEM = ["campanhas","clientes","planos","servidores","configuracoes","historicoLucro","servidorPadrao","itensPorPagina","modoCompacto","diasLembreteDashboard"];
 
 let sincronizandoNuvemAgora = false;
 let ultimaSincronizacaoNuvemOk = null;
@@ -6836,6 +6873,7 @@ function montarPayloadNuvem(){
         itensPorPagina: localStorage.getItem("itensPorPagina") || "",
         modoCompacto: localStorage.getItem("modoCompacto") || "",
         diasLembreteDashboard: localStorage.getItem("diasLembreteDashboard") || "",
+        campanhas: JSON.parse(localStorage.getItem("campanhas")) || [],
         atualizadoEm: new Date().toISOString()
     };
 }
@@ -6844,6 +6882,7 @@ function montarPayloadNuvem(){
 // (que foram carregadas do localStorage só uma vez, no início do script) e
 // atualiza a tela inteira.
 function reRenderizarAposSincronizarNuvem(){
+    try{ campCarregar(); campRender(); }catch(e){}
     clientes = JSON.parse(localStorage.getItem("clientes")) || [];
     planos = JSON.parse(localStorage.getItem("planos")) || [];
     servidores = JSON.parse(localStorage.getItem("servidores")) || [];
@@ -6930,6 +6969,7 @@ async function nuvemPull(avisar){
             localStorage.setItem("servidorPadrao", dadosNuvem.servidorPadrao || "");
             localStorage.setItem("configuracoes", JSON.stringify(dadosNuvem.configuracoes || {}));
             localStorage.setItem("historicoLucro", JSON.stringify(dadosNuvem.historicoLucro || []));
+            if(Array.isArray(dadosNuvem.campanhas)) localStorage.setItem("campanhas", JSON.stringify(dadosNuvem.campanhas));
             if(dadosNuvem.itensPorPagina) localStorage.setItem("itensPorPagina", dadosNuvem.itensPorPagina);
             if(dadosNuvem.modoCompacto !== undefined && dadosNuvem.modoCompacto !== "") localStorage.setItem("modoCompacto", dadosNuvem.modoCompacto);
             if(dadosNuvem.diasLembreteDashboard) localStorage.setItem("diasLembreteDashboard", dadosNuvem.diasLembreteDashboard);
@@ -7393,5 +7433,363 @@ document.addEventListener("DOMContentLoaded", function(){
         </div>
     </div>
 </div>
+<!-- CAMPANHAS -->
+<div id="campanhas" class="guia">
+    <h1>📣 Campanhas</h1>
+    <div class="cp-topo">
+        <button class="btn-add" onclick="campNova()">➕ Nova campanha</button>
+        <button class="filtro-btn" id="campBtnArq" style="display:none" onclick="campMostrarArq=!campMostrarArq;campRender()"></button>
+    </div>
+    <div class="cp-grid" id="campLista"></div>
+</div>
+
+<div class="modal" id="modalCampForm" style="z-index:5900"><div class="modal-box cp-lg">
+    <div class="modal-topo"><h2 id="cpTitulo">📣 Nova campanha</h2><button class="fechar-modal" onclick="campFecharForm()">✕</button></div>
+    <input class="cp-in" id="cpNome" placeholder="Nome da campanha">
+    <select class="cp-in" id="cpTipo" onchange="campTipoUI();campSugerir()">
+        <option value="ativo">✅ Ativos</option>
+        <option value="vencendo">🟡 Vencendo nos próximos X dias</option>
+        <option value="vencido">🔴 Vencidos (há X dias)</option>
+        <option value="renovado">🔁 Renovados nos últimos X dias</option>
+        <option value="proxmes">📅 Vencem no próximo mês</option>
+        <option value="todos">👥 Todos</option>
+    </select>
+    <div id="cpWDe" style="display:none"><input type="number" min="0" class="cp-in" id="cpDe" oninput="campPrev()"></div>
+    <div id="cpWA" style="display:none"><input type="number" min="0" class="cp-in" id="cpA" oninput="campPrev()"></div>
+    <input class="cp-in" id="cpPlano" placeholder="Plano contém… (ex: mensal) — opcional" oninput="campPrev()">
+    <select class="cp-in" id="cpServidor" onchange="campPrev()"></select>
+    <div id="cpQtd" style="color:#38bdf8;font-size:13px;font-weight:bold"></div>
+    <label style="display:flex;gap:10px;align-items:center;color:#e2e8f0"><input type="checkbox" id="cpSorteio" style="width:20px;height:20px" onchange="campSorteioUI();campSugerir()"> 🎁 Esta campanha terá sorteio</label>
+    <div id="cpSorteioBox" style="display:none;flex-direction:column;gap:10px">
+        <input class="cp-in" id="cpPremio" placeholder="Prêmio (ex: R$ 50,00 no PIX · Mês grátis)" oninput="campPrev()">
+        <label style="font-size:12px;color:#94a3b8">Data limite (precisa estar ativo até esse dia)</label>
+        <input type="date" class="cp-in" id="cpData" onchange="campPrev()">
+    </div>
+    <textarea class="cp-in" id="cpMsg" placeholder="Mensagem da campanha" oninput="campPrev()"></textarea>
+    <div class="cp-chips" id="cpChips"></div>
+    <div class="sw-sub">Prévia (com o 1º cliente do filtro):</div>
+    <div class="cp-prev" id="cpPrev"></div>
+    <button class="btn-add" onclick="campFormSalvar()">💾 Salvar campanha</button>
+</div></div>
+
+<div class="modal" id="modalCampFila" style="z-index:5900"><div class="modal-box cp-lg">
+    <div class="modal-topo"><h2 id="cfTitulo"></h2><button class="fechar-modal" onclick="campFecharFila()">✕</button></div>
+    <div id="cfInfo" style="color:#94a3b8;font-size:13px;line-height:1.6"></div>
+    <div id="cfAcoes" style="display:flex;gap:8px;flex-wrap:wrap"></div>
+    <div id="cfLista" style="display:flex;flex-direction:column;gap:8px"></div>
+</div></div>
+
+<div class="modal" id="modalSorteio" style="z-index:5900"><div class="modal-box">
+    <div class="modal-topo"><h2 id="swTitulo"></h2><button class="fechar-modal" onclick="campFecharSorteio()">✕</button></div>
+    <div class="sw-relogio" id="swRel"></div>
+    <div class="sw-sub" id="swSub"></div>
+    <div id="swPalco"></div>
+    <button class="btn-add" id="swBtn"></button>
+</div></div>
+<div class="sw-flash" id="swFlash"></div>
+<div id="campToast" class="toast-desfazer"><span id="campToastTxt"></span><button onclick="campDesfazer()">Desfazer</button></div>
+
+<script>
+/* ===== CAMPANHAS ===== */
+let campanhas = [], campEditId = null, campAbertaId = null, campUltimaSugestao = "";
+let campVerEliminados = false, campSoPend = false, campMostrarArq = false, campUndo = null, swRodando = false, swRel = null;
+const CAMP_FILTROS = {ativo:"Ativos", vencendo:"Vencendo", vencido:"Vencidos", renovado:"Renovados recentemente", proxmes:"Vencem no próximo mês", todos:"Todos"};
+const CAMP_VARS = ["nome","usuario","senha","plano","valor","vencimento","dias","saudacao","status","servidor","premio","data_limite","pix_chave","pix_nome","pix_banco","areacliente"];
+const CAMP_PIX = "\n\n🔑 Chave PIX: {pix_chave}\n👤 Nome: {pix_nome}\n🏦 Banco: {pix_banco}";
+const CAMP_MODELOS = {
+    geral: "{saudacao}, {nome}! 🙋🏽‍♂️\n\n[escreva aqui o assunto da campanha]\n\n🔸 Plano: {plano}\n🔸 Valor: {valor}\n🗓️ Vencimento: {vencimento}",
+    vencendo: "{saudacao}, {nome}! 🙋🏽‍♂️\n\nSeu plano {plano} *{status}*.\n\n💰 Valor: {valor}" + CAMP_PIX,
+    vencido: "{saudacao}, {nome}! Sentimos sua falta 😊\n\nSeu plano {plano} *{status}*. Renove hoje e volte a ter sua programação.\n\n💰 Valor: {valor}" + CAMP_PIX,
+    sorteio: "{saudacao}, {nome}! 🙋🏽‍♂️\n\n⚠️ *Atenção!* Se você mantiver seu acesso ativo até *{data_limite}*, vai concorrer a *{premio}* 🎁\n\nSe o seu acesso expirar em algum momento até lá, você não participa.\n\n🗓️ Seu vencimento atual: {vencimento}"
+};
+const $c = id => document.getElementById(id);
+function campCarregar(){ try{ campanhas = JSON.parse(localStorage.getItem("campanhas")) || []; }catch(e){ campanhas = []; } }
+function campSalvar(){ localStorage.setItem("campanhas", JSON.stringify(campanhas)); }
+function campHoje(){ return dataISOLocal(new Date()); }
+function campChave(c){ return (c.whatsapp || "") + "|" + (c.usuario || ""); }
+function campNome2(n){ return (n || "").trim().split(/\s+/).slice(0,2).join(" "); }
+function campEsc(s){ return String(s == null ? "" : s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;"); }
+function campAtual(){ return campanhas.find(x => x.id === campAbertaId); }
+function campDataHora(iso){ return new Date(iso).toLocaleString("pt-BR",{dateStyle:"short",timeStyle:"medium"}); }
+function campValorNum(c){ const m = (c.plano || "").match(/R\$\s*([\d.,]+)/); return m ? (parseFloat(m[1].replace(",",".")) || 0) : 0; }
+
+/* ----- filtros ----- */
+function campFiltrar(f){
+    return clientes.filter(c => {
+        if(ehClienteRevenda(c) || !c.vencimento) return false;
+        const d = calcularDiasRestantes(c.vencimento);
+        if(isNaN(d)) return false;
+        if(f.servidor && (c.servidor || "") !== f.servidor) return false;
+        if(f.plano && !(c.plano || "").toLowerCase().includes(f.plano.toLowerCase())) return false;
+        switch(f.tipo){
+            case "ativo": return d >= 0;
+            case "vencendo": return d >= 0 && d <= (f.a || 3);
+            case "vencido": return d < 0 && (!f.de || -d >= f.de) && (!f.a || -d <= f.a);
+            case "renovado": { if(!c.ultimaRenovacao) return false; const r = calcularDiasRestantes(c.ultimaRenovacao); return r <= 0 && -r <= (f.a || 30); }
+            case "proxmes": { const n = new Date(), alvo = new Date(n.getFullYear(), n.getMonth()+1, 1), p = c.vencimento.split("-"); return +p[0] === alvo.getFullYear() && +p[1] === alvo.getMonth()+1; }
+            default: return true;
+        }
+    });
+}
+function campLerFiltro(){ return { tipo:$c("cpTipo").value, a:parseInt($c("cpA").value) || 0, de:parseInt($c("cpDe").value) || 0, plano:$c("cpPlano").value.trim(), servidor:$c("cpServidor").value }; }
+
+/* ----- mensagem ----- */
+function campDados(cli, camp, link){
+    const cfg = JSON.parse(localStorage.getItem("configuracoes")) || {};
+    const d = cli.vencimento ? calcularDiasRestantes(cli.vencimento) : 0;
+    const st = d === 0 ? "vence hoje" : d === 1 ? "vence amanhã" : d > 1 ? `vence em ${d} dias` : d === -1 ? "venceu ontem" : `venceu há ${-d} dias`;
+    const o = { nome:primeiroNome(cli.nome), usuario:cli.usuario, senha:cli.senha, plano:(cli.plano || "").split(" - ")[0],
+        valor:"R$ " + campValorNum(cli).toFixed(2).replace(".",","), vencimento:cli.vencimento ? formatarData(cli.vencimento) : "",
+        dias:Math.abs(d), saudacao:saudacaoBrasileira(), status:st, servidor:cli.servidor || "",
+        pix_chave:cfg.pixChave || "", pix_nome:cfg.pixNome || "", pix_banco:cfg.pixBanco || "",
+        premio:camp.premio || "", data_limite:camp.dataLimite ? formatarData(camp.dataLimite) : "", link:link || "" };
+    o.areacliente = link ? `*🔗 Sua área do cliente:*\n${link}` : "";
+    return o;
+}
+function campMsg(cli, camp, link){ return preencherTemplate(camp.mensagem, campDados(cli, camp, link)).replace(/\n{3,}/g,"\n\n").trimEnd(); }
+
+/* ----- formulário ----- */
+function campNova(){ campFormAbrir(null); }
+function campEditar(id){ campFormAbrir(id); }
+function campFormAbrir(id){
+    campEditId = id;
+    const c = id ? campanhas.find(x => x.id === id) : null, f = c ? c.filtro : {tipo:"ativo"};
+    const srv = [...new Set(clientes.filter(x => !ehClienteRevenda(x) && x.servidor).map(x => x.servidor))];
+    $c("cpServidor").innerHTML = '<option value="">Todos os servidores</option>' + srv.map(s => `<option value="${campEsc(s)}">${campEsc(s)}</option>`).join("");
+    $c("cpChips").innerHTML = CAMP_VARS.map(v => `<button type="button" onclick="campInserirVar('${v}')">{${v}}</button>`).join("");
+    $c("cpTitulo").innerText = c ? "✏️ Editar campanha" : "📣 Nova campanha";
+    $c("cpNome").value = c ? c.nome : ""; $c("cpTipo").value = f.tipo; $c("cpA").value = f.a || ""; $c("cpDe").value = f.de || "";
+    $c("cpPlano").value = f.plano || ""; $c("cpServidor").value = f.servidor || "";
+    $c("cpSorteio").checked = !!(c && c.sorteio); $c("cpPremio").value = c ? (c.premio || "") : ""; $c("cpData").value = c ? (c.dataLimite || "") : "";
+    $c("cpMsg").value = c ? c.mensagem : ""; campUltimaSugestao = "";
+    const trav = !!(c && c.resultado); // após o sorteio, regras travadas
+    ["cpTipo","cpA","cpDe","cpPlano","cpServidor","cpSorteio","cpPremio","cpData"].forEach(i => $c(i).disabled = trav);
+    campTipoUI(); campSorteioUI(); if(!c) campSugerir();
+    $c("modalCampForm").classList.add("ativo");
+}
+function campFecharForm(){ $c("modalCampForm").classList.remove("ativo"); }
+function campTipoUI(){
+    const t = $c("cpTipo").value;
+    $c("cpWDe").style.display = t === "vencido" ? "" : "none";
+    $c("cpWA").style.display = ["vencendo","vencido","renovado"].includes(t) ? "" : "none";
+    $c("cpA").placeholder = {vencendo:"Vencem em até X dias (padrão 3)", vencido:"Vencidos há no máximo X dias (opcional)", renovado:"Renovados nos últimos X dias (padrão 30)"}[t] || "";
+    $c("cpDe").placeholder = "Vencidos há no mínimo X dias (opcional)";
+    campPrev();
+}
+function campSorteioUI(){ $c("cpSorteioBox").style.display = $c("cpSorteio").checked ? "flex" : "none"; }
+function campSugerir(){
+    const s = $c("cpSorteio").checked ? CAMP_MODELOS.sorteio : (CAMP_MODELOS[$c("cpTipo").value] || CAMP_MODELOS.geral);
+    if(!$c("cpMsg").value.trim() || $c("cpMsg").value === campUltimaSugestao){ $c("cpMsg").value = s; campUltimaSugestao = s; }
+    campPrev();
+}
+function campInserirVar(v){
+    const t = $c("cpMsg"), s = t.selectionStart == null ? t.value.length : t.selectionStart, e = t.selectionEnd == null ? s : t.selectionEnd;
+    t.value = t.value.slice(0,s) + "{" + v + "}" + t.value.slice(e);
+    t.focus(); t.setSelectionRange(s + v.length + 2, s + v.length + 2); campPrev();
+}
+function campPrev(){
+    const m = campFiltrar(campLerFiltro());
+    $c("cpQtd").innerText = `👥 ${m.length} cliente(s) no filtro`;
+    const ex = m[0] || {nome:"João Silva", usuario:"joao123", senha:"abc123", plano:"Mensal 1 Tela - R$ 30,00", vencimento:dataISOLocal(new Date(Date.now() + 5*864e5)), servidor:"Servidor 1"};
+    const camp = {mensagem:$c("cpMsg").value, premio:$c("cpPremio").value || "R$ 50,00", dataLimite:$c("cpData").value || dataISOLocal(new Date(Date.now() + 30*864e5))};
+    $c("cpPrev").innerHTML = formatarComoWhatsapp(campMsg(ex, camp, "https://exemplo.com/area"));
+}
+function campFormSalvar(){
+    const nome = $c("cpNome").value.trim(), sort = $c("cpSorteio").checked;
+    if(!nome){ mostrarAlerta("Dê um nome à campanha.","aviso"); return; }
+    if(!$c("cpMsg").value.trim()){ mostrarAlerta("Escreva a mensagem da campanha.","aviso"); return; }
+    if(sort && (!$c("cpPremio").value.trim() || !$c("cpData").value)){ mostrarAlerta("Informe o prêmio e a data limite do sorteio.","aviso"); return; }
+    let c = campanhas.find(x => x.id === campEditId), novo = !c;
+    if(novo){
+        const lista = campFiltrar(campLerFiltro());
+        if(!lista.length){ mostrarAlerta("Nenhum cliente corresponde a este filtro.","aviso"); return; }
+        c = { id:"c" + Date.now().toString(36), criadaEm:new Date().toISOString(), arquivada:false, sorteios:[],
+              destinatarios:lista.map(cli => ({k:campChave(cli), nome:cli.nome, enviadoEm:null, eliminadoEm:null})) };
+        campanhas.unshift(c);
+    }
+    c.nome = nome; c.mensagem = $c("cpMsg").value;
+    if(!c.resultado){ c.filtro = campLerFiltro(); c.sorteio = sort; c.premio = sort ? $c("cpPremio").value.trim() : ""; c.dataLimite = sort ? $c("cpData").value : ""; }
+    campSalvar(); campFecharForm(); campRender(); if(novo) campAbrir(c.id);
+}
+
+/* ----- lista de campanhas ----- */
+function campResumo(c){
+    const d = c.destinatarios || [];
+    return { tot:d.length, env:d.filter(x => x.enviadoEm).length, part:d.filter(x => x.enviadoEm && !x.eliminadoEm).length, elim:d.filter(x => x.eliminadoEm).length, pend:d.filter(x => !x.enviadoEm).length };
+}
+function campRender(){
+    const el = $c("campLista"); if(!el) return;
+    const nArq = campanhas.filter(c => c.arquivada).length, b = $c("campBtnArq");
+    b.style.display = nArq ? "" : "none"; b.innerText = campMostrarArq ? "Ocultar arquivadas" : `📦 Arquivadas (${nArq})`;
+    const vis = campanhas.filter(c => campMostrarArq || !c.arquivada);
+    if(!vis.length){ el.innerHTML = '<p style="color:#94a3b8">Nenhuma campanha ainda. Toque em “Nova campanha”.</p>'; return; }
+    el.innerHTML = vis.map(c => {
+        const r = campResumo(c);
+        return `<div class="cp-card ${c.arquivada ? "arq" : ""}">
+            <div style="font-weight:bold;font-size:17px">📣 ${campEsc(c.nome)}</div>
+            <div class="cp-meta">${CAMP_FILTROS[c.filtro.tipo] || ""}${c.sorteio ? " · 🎁 " + campEsc(c.premio) : ""}</div>
+            <div class="cp-meta">Enviados ${r.env}/${r.tot}${c.sorteio ? ` · Participantes ${r.part} · Eliminados ${r.elim}` : ""}</div>
+            ${c.resultado ? `<div style="color:#4ade80;font-weight:bold">🏆 ${campEsc(c.resultado.nome)}</div>` : ""}
+            <div style="display:flex;gap:8px">
+                <button class="btn-add" style="flex:1" onclick="campAbrir('${c.id}')">Abrir</button>
+                <button class="btn-edit btn-icon" onclick="campEditar('${c.id}')">✏️</button>
+                <button class="btn-icon cp-g" onclick="campArquivar('${c.id}')">${c.arquivada ? "♻️" : "📦"}</button>
+                <button class="btn-delete btn-icon" onclick="campExcluir('${c.id}')">🗑️</button>
+            </div></div>`;
+    }).join("");
+}
+function campArquivar(id){ const c = campanhas.find(x => x.id === id); if(!c) return; c.arquivada = !c.arquivada; campSalvar(); campRender(); }
+function campExcluir(id){
+    const c = campanhas.find(x => x.id === id); if(!c) return;
+    const msg = c.resultado ? `Esta campanha já tem sorteio realizado (ganhador: ${c.resultado.nome}). Excluir apaga esse registro. Considere arquivar. Excluir mesmo assim?` : `Excluir a campanha “${c.nome}”?`;
+    pedirConfirmacao(msg, () => {
+        const i = campanhas.indexOf(c); campanhas.splice(i,1); campSalvar(); campRender();
+        if(campUndo) clearTimeout(campUndo.t);
+        $c("campToastTxt").innerText = `Campanha “${c.nome}” excluída`; $c("campToast").classList.add("ativo");
+        campUndo = { c, i, t:setTimeout(() => { $c("campToast").classList.remove("ativo"); campUndo = null; }, 6000) };
+    }, "🗑️ Excluir campanha");
+}
+function campDesfazer(){
+    if(!campUndo) return; clearTimeout(campUndo.t);
+    campanhas.splice(Math.min(campUndo.i, campanhas.length), 0, campUndo.c); campUndo = null;
+    campSalvar(); campRender(); $c("campToast").classList.remove("ativo");
+}
+
+/* ----- fila de envio ----- */
+function campExpirou(cli, c){ return !!cli.vencimento && cli.vencimento < campHoje() && (!c.dataLimite || cli.vencimento < c.dataLimite); }
+function campVerificarEliminacoes(){
+    let mudou = false;
+    campanhas.forEach(c => {
+        if(!c.sorteio || c.resultado) return;
+        c.destinatarios.forEach(d => {
+            if(!d.enviadoEm || d.eliminadoEm) return;
+            const cli = clientes.find(x => campChave(x) === d.k);
+            if(cli && campExpirou(cli, c)){ d.eliminadoEm = campHoje(); d.motivo = "Venceu em " + formatarData(cli.vencimento); mudou = true; }
+        });
+    });
+    if(mudou){ campSalvar(); try{ campRender(); if(campAbertaId) campFilaRender(); }catch(e){} }
+}
+function campAbrir(id){ campAbertaId = id; campVerEliminados = false; campSoPend = false; campVerificarEliminacoes(); campFilaRender(); $c("modalCampFila").classList.add("ativo"); }
+function campFecharFila(){ $c("modalCampFila").classList.remove("ativo"); campAbertaId = null; campRender(); }
+function campFilaRender(){
+    const c = campAtual(); if(!c) return;
+    const trav = !!c.resultado, r = campResumo(c);
+    $c("cfTitulo").innerText = "📣 " + c.nome;
+    $c("cfInfo").innerHTML = c.sorteio
+        ? `🎁 ${campEsc(c.premio)} · limite ${formatarData(c.dataLimite)}<br>Participantes: <b>${r.part}</b> · Eliminados: <b>${r.elim}</b> · Pendentes de envio: <b>${r.pend}</b>`
+        : `Enviados: <b>${r.env}</b> de ${r.tot} · Pendentes: <b>${r.pend}</b>`;
+    let a = `<button class="cp-g" ${trav ? "disabled" : ""} onclick="campAtualizarLista()">🔄 Atualizar lista</button>`;
+    if(c.sorteio) a += `<button class="btn-edit" onclick="campAbrirSorteio()">${trav ? "🏆 Resultado" : "🎁 Sortear"}</button>`;
+    a += `<button class="cp-g" onclick="campSoPend=!campSoPend;campFilaRender()">${campSoPend ? "Ver todos" : "Só pendentes"}</button>`;
+    if(c.sorteio && r.elim) a += `<button class="cp-g" onclick="campVerEliminados=!campVerEliminados;campFilaRender()">${campVerEliminados ? "Ocultar" : "Ver"} eliminados (${r.elim})</button>`;
+    $c("cfAcoes").innerHTML = a;
+    let prox = false;
+    $c("cfLista").innerHTML = c.destinatarios.map((d, i) => {
+        if((d.eliminadoEm && !campVerEliminados) || (campSoPend && d.enviadoEm)) return "";
+        const cli = clientes.find(x => campChave(x) === d.k);
+        const sub = d.eliminadoEm ? "❌ " + campEsc(d.motivo || "Eliminado") : (cli ? `${campEsc((cli.plano || "").split(" - ")[0])} · vence ${cli.vencimento ? formatarData(cli.vencimento) : "-"}` : "Cliente não encontrado");
+        let cls = "cp-fila-item", btn;
+        if(d.eliminadoEm){ cls += " out"; btn = '<span style="color:#f87171;font-size:12px;font-weight:bold">Saiu</span>'; }
+        else if(d.enviadoEm){ btn = `<button class="cp-g" style="color:#4ade80" ${trav ? "disabled" : ""} onclick="campDesmarcar(${i})">✅ Enviado</button>`; }
+        else { if(!prox){ prox = true; cls += " prox"; } btn = `<button class="btn-whats" ${trav ? "disabled" : ""} onclick="campEnviar(${i})">Enviar</button>`; }
+        return `<div class="${cls}"><div class="inf"><div class="n">${campEsc(cli ? cli.nome : d.nome)}</div><div class="s">${sub}</div></div>${btn}</div>`;
+    }).join("") || '<p style="color:#94a3b8">Nada para mostrar.</p>';
+}
+async function campEnviar(i){
+    const c = campAtual(); if(!c || c.resultado) return;
+    const d = c.destinatarios[i], cli = clientes.find(x => campChave(x) === d.k);
+    if(!cli){ mostrarAlerta("Cliente não encontrado (foi excluído ou teve WhatsApp/usuário alterado).","aviso"); return; }
+    if(c.sorteio && campExpirou(cli, c)){ mostrarAlerta(`${campNome2(cli.nome)} está vencido e não pode entrar no sorteio.`,"aviso"); return; }
+    const j = abrirJanelaWhatsApp();
+    let link = ""; if(/\{(link|areacliente)\}/.test(c.mensagem)){ try{ link = await gerarLinkEncurtadoCliente(cli); }catch(e){} }
+    d.enviadoEm = new Date().toISOString(); campSalvar(); campFilaRender(); campRender();
+    enviarParaJanelaWhatsApp(j, `https://wa.me/${cli.whatsapp}?text=${encodeURIComponent(campMsg(cli, c, link))}`);
+}
+function campDesmarcar(i){
+    const c = campAtual(); if(!c || c.resultado) return;
+    pedirConfirmacao("Desmarcar este envio? Ele sai da disputa até ser marcado de novo.", () => { c.destinatarios[i].enviadoEm = null; campSalvar(); campFilaRender(); campRender(); }, "Desmarcar envio");
+}
+function campAtualizarLista(){
+    const c = campAtual(); if(!c || c.resultado) return;
+    const ex = new Set(c.destinatarios.map(d => d.k)); let n = 0;
+    campFiltrar(c.filtro).forEach(cli => { const k = campChave(cli); if(!ex.has(k)){ c.destinatarios.push({k, nome:cli.nome, enviadoEm:null, eliminadoEm:null}); n++; } });
+    campSalvar(); campFilaRender(); campRender();
+    mostrarSucesso(n ? `${n} cliente(s) adicionado(s)` : "Nenhum cliente novo no filtro");
+}
+
+/* ----- sorteio ----- */
+function campParticipantes(c){
+    const ganhou = new Set((c.sorteios || []).map(s => s.k));
+    return c.destinatarios.filter(d => d.enviadoEm && !d.eliminadoEm && !ganhou.has(d.k))
+        .map(d => ({k:d.k, cli:clientes.find(x => campChave(x) === d.k)})).filter(p => p.cli && !campExpirou(p.cli, c));
+}
+function campNomesSorteio(ps){
+    const base = ps.map(p => campNome2(p.cli.nome)), cont = {};
+    base.forEach(n => cont[n] = (cont[n] || 0) + 1);
+    return ps.map((p, i) => cont[base[i]] > 1 ? base[i] + " ••" + String(p.cli.whatsapp || "").slice(-4) : base[i]);
+}
+function campAbrirSorteio(){
+    const c = campAtual(); if(!c) return;
+    const abrir = () => campSwDesenhar(!!c.resultado);
+    if(!c.resultado && c.dataLimite && campHoje() < c.dataLimite) pedirConfirmacao(`A data limite (${formatarData(c.dataLimite)}) ainda não chegou. Abrir o sorteio mesmo assim?`, abrir, "🎁 Sorteio antecipado");
+    else abrir();
+}
+function campSwMostrar(s){
+    $c("swPalco").innerHTML = `<div style="font-size:50px">🏆</div><div class="sw-ganhador">${campEsc(s.nome)}</div><div class="sw-sub">${campEsc(s.premio)}</div><div class="sw-sub">Sorteado em ${campDataHora(s.dataHora)} · ${s.participantes.length} participantes</div>`;
+    const b = $c("swBtn"); b.style.display = ""; b.innerText = "🔄 Novo sorteio";
+    b.onclick = () => pedirConfirmacao("Fazer um novo sorteio? O resultado anterior continua registrado e o ganhador anterior fica de fora.", () => campSwDesenhar(false), "🔄 Novo sorteio");
+}
+function campSwDesenhar(resultado){
+    const c = campAtual();
+    $c("swTitulo").innerText = "🎁 " + c.premio; $c("swSub").innerText = c.nome;
+    if(resultado) campSwMostrar(c.resultado);
+    else {
+        const ps = campParticipantes(c), nomes = campNomesSorteio(ps), b = $c("swBtn");
+        $c("swPalco").innerHTML = `<div class="sw-sub">${ps.length} participante(s)</div><div class="sw-lista">${nomes.map(n => `<span>${campEsc(n)}</span>`).join("")}</div>`;
+        b.style.display = ""; b.innerText = "🎲 SORTEAR"; b.onclick = campSortear;
+    }
+    clearInterval(swRel);
+    const r = () => { $c("swRel").innerText = campDataHora(new Date()); }; r(); swRel = setInterval(r, 250);
+    $c("modalSorteio").classList.add("ativo");
+}
+function campFecharSorteio(){ if(swRodando) return; clearInterval(swRel); $c("modalSorteio").classList.remove("ativo"); campFilaRender(); campRender(); }
+function campSortear(){
+    if(swRodando) return;
+    const c = campAtual(), ps = campParticipantes(c);
+    if(!ps.length){ mostrarAlerta("Não há participantes ativos para sortear.","aviso"); return; }
+    // O ganhador é definido AGORA, com sorteio criptográfico (sem viés); a animação só revela.
+    const buf = new Uint32Array(1), lim = Math.floor(4294967296 / ps.length) * ps.length; let x;
+    do { crypto.getRandomValues(buf); x = buf[0]; } while(x >= lim);
+    const idx = x % ps.length, nomes = campNomesSorteio(ps);
+    const s = { k:ps[idx].k, nome:nomes[idx], dataHora:new Date().toISOString(), premio:c.premio, participantes:nomes };
+    c.sorteios = c.sorteios || []; c.sorteios.push(s); c.resultado = s; campSalvar();
+    swRodando = true; $c("swBtn").style.display = "none";
+    $c("swPalco").innerHTML = '<div class="sw-count" id="swN">5</div><div class="sw-nome" id="swNome"></div>';
+    const t0 = Date.now();
+    const tick = setInterval(() => {
+        $c("swNome").innerText = nomes[Math.floor(Math.random() * nomes.length)];
+        $c("swN").innerText = Math.max(1, Math.ceil(5 - (Date.now() - t0) / 1000));
+    }, 70);
+    setTimeout(() => {
+        clearInterval(tick);
+        const fl = $c("swFlash"); fl.style.transition = "opacity .35s"; fl.style.opacity = 1;
+        setTimeout(() => {
+            campSwMostrar(s); swRodando = false;
+            fl.style.transition = "opacity 1.6s"; fl.style.opacity = 0;
+            campRender(); campFilaRender();
+        }, 450);
+    }, 5000);
+}
+
+/* ----- integração com o restante do app ----- */
+(function(){
+    const _salvar = salvar;
+    salvar = function(){ _salvar.apply(this, arguments); try{ campVerificarEliminacoes(); }catch(e){} };
+    const _guia = abrirGuia;
+    abrirGuia = function(id){ _guia(id); if(id === "campanhas"){ campVerificarEliminacoes(); campRender(); } };
+})();
+document.addEventListener("DOMContentLoaded", function(){ campCarregar(); campVerificarEliminacoes(); campRender(); });
+
+</script>
 </body>
 </html>
