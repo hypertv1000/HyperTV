@@ -7660,7 +7660,19 @@ function campFormSalvar(){
     }
     c.nome = nome; c.mensagem = $c("cpMsg").value;
     if(!c.resultado){ c.filtro = campLerFiltro(); c.sorteio = sort; c.premio = sort ? $c("cpPremio").value.trim() : ""; c.dataLimite = sort ? $c("cpData").value : ""; }
+    let aviso = "";
+    if(!novo && !c.resultado){ // ao editar, ressincroniza a lista com o filtro novo
+        const lista = campFiltrar(c.filtro), chaves = new Set(lista.map(campChave)), tinha = new Set(c.destinatarios.map(d => d.k));
+        const antes = c.destinatarios.length;
+        // sai quem não bate mais com o filtro E ainda não recebeu; quem já foi enviado/eliminado fica no histórico
+        c.destinatarios = c.destinatarios.filter(d => d.enviadoEm || d.eliminadoEm || chaves.has(d.k));
+        const removidos = antes - c.destinatarios.length;
+        let add = 0;
+        lista.forEach(cli => { const k = campChave(cli); if(!tinha.has(k)){ c.destinatarios.push({k, nome:cli.nome, enviadoEm:null, eliminadoEm:null}); add++; } });
+        if(removidos || add) aviso = `Lista atualizada: ${removidos} removido(s) e ${add} adicionado(s).`;
+    }
     campSalvar(); campFecharForm(); campRender(); if(novo) campAbrir(c.id);
+    if(aviso) mostrarAlerta(aviso, "sucesso");
 }
 
 /* ----- lista de campanhas ----- */
