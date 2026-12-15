@@ -6655,8 +6655,21 @@ async function enviarLembrete(index){
     });
     // Se {link}/{areacliente} ficou vazio (link desativado), evita linhas em branco sobrando.
     mensagem = mensagem.replace(/\n{3,}/g, "\n\n").trimEnd();
+    // Quem participa de sorteio ativo recebe também o aviso para não deixar o acesso expirar
+    const avisoSorteio = blocoSorteioLembrete(sorteiosAtivosDoCliente(cliente));
+    if(avisoSorteio) mensagem += "\n\n" + avisoSorteio;
     enviarParaJanelaWhatsApp(janelaWpp, `https://wa.me/${whatsapp}?text=${encodeURIComponent(mensagem)}`);
     return true;
+}
+
+// Aviso do Lembrete para quem está participando de sorteio(s) ativo(s).
+function blocoSorteioLembrete(sorteios){
+    if(!sorteios || !sorteios.length) return "";
+    return sorteios.map(c => {
+        const dia = c.dataLimite ? ` dia ${formatarData(c.dataLimite)}` : "";
+        const premio = sorteios.length > 1 && c.premio ? ` (${c.premio})` : "";
+        return `*🎁 Não deixe seu acesso expirar, ou não irá participar do sorteio${dia}${premio}.*`;
+    }).join("\n");
 }
 
 function salvarConfiguracoes(){
