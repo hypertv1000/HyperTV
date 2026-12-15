@@ -1554,6 +1554,18 @@ textarea{
     margin-bottom:15px;
 }
 
+.btn-exportar-filtro{
+    background:#1e293b;
+    color:#38bdf8;
+    border:1px solid #334155;
+    border-radius:10px;
+    padding:9px 14px;
+    font-size:13px;
+    font-weight:bold;
+    cursor:pointer;
+}
+.btn-exportar-filtro:active{background:#334155}
+
 .filtro-label{
     color:#94a3b8;
     font-weight:bold;
@@ -1889,6 +1901,7 @@ textarea.cp-in{min-height:260px;resize:vertical;font-family:inherit;line-height:
             <option value="70">70 por página</option>
             <option value="100">100 por página</option>
         </select>
+        <button type="button" class="btn-exportar-filtro" id="btnExportarFiltro" onclick="exportarListaFiltradaPDF()">📄 Exportar lista (PDF)</button>
     </div>
 
     <div class="lista" id="listaClientes"></div>
@@ -3103,6 +3116,7 @@ function abrirModalRenovacao(index){
     clienteRenovacao = index;
     let cliente = clientes[index];
     document.getElementById("renovacaoNome").innerText = cliente.nome;
+    document.getElementById("renovacaoSorteioBox").style.display = "none";
 
     if(ehClienteRevenda(cliente)){
         document.getElementById("renovacaoInfoNormal").style.display = "none";
@@ -3168,6 +3182,7 @@ function atualizarPreviaVencimentoRenovacao(){
     let previa = document.getElementById("renovacaoPreviaVencimento");
     if(!duracao){
         previa.innerText = "";
+        renovacaoSorteioMostrar(cliente, null);
         return;
     }
 
@@ -3178,6 +3193,44 @@ function atualizarPreviaVencimentoRenovacao(){
         : dataPagamento;
     let novoVencimento = adicionarPeriodoData(dataBase, duracao);
     previa.innerText = `Novo vencimento: ${formatarData(dataISOLocal(novoVencimento))}`;
+    renovacaoSorteioMostrar(cliente, dataISOLocal(novoVencimento));
+}
+
+// Campanhas com sorteio, ainda sem resultado e dentro do prazo, em que o cliente
+// está participando agora (recebeu a mensagem, não foi eliminado, não ganhou).
+function sorteiosAtivosDoCliente(cliente){
+    if(typeof campanhas === "undefined" || !Array.isArray(campanhas)) return [];
+    const k = campChave(cliente), hoje = campHoje();
+    return campanhas.filter(c => {
+        if(!c.sorteio || c.resultado || c.arquivada) return false;
+        if(c.dataLimite && c.dataLimite < hoje) return false; // prazo do sorteio já passou
+        if((c.sorteios || []).some(s => s.k === k)) return false;
+        const d = (c.destinatarios || []).find(x => x.k === k);
+        return !!d && !!d.enviadoEm && !d.eliminadoEm && !campExpirou(cliente, c);
+    });
+}
+
+// Mostra, no topo da renovação, o aviso de participação em sorteio e se a
+// renovação (com o novo vencimento calculado) mantém o cliente até a data limite.
+function renovacaoSorteioMostrar(cliente, novoVencISO){
+    const box = document.getElementById("renovacaoSorteioBox");
+    if(!box) return;
+    const lista = sorteiosAtivosDoCliente(cliente);
+    if(!lista.length){ box.style.display = "none"; return; }
+    box.innerHTML = lista.map(c => {
+        let situacao = "";
+        if(c.dataLimite && novoVencISO){
+            situacao = novoVencISO >= c.dataLimite
+                ? `<div style="color:#4ade80; font-size:13px; margin-top:4px;">✅ Esta renovação mantém o cliente no sorteio até a data limite.</div>`
+                : `<div style="color:#fbbf24; font-size:13px; margin-top:4px;">⚠️ O novo vencimento (${formatarData(novoVencISO)}) é antes da data limite — precisará renovar de novo.</div>`;
+        }
+        return `<div style="margin-top:6px;">
+            <div style="color:#c4b5fd; font-size:14px;">🎁 <strong>Participação ativa no sorteio</strong></div>
+            <div style="color:#e2e8f0; font-size:13px; margin-top:3px;">${campEsc(c.nome)} · Prêmio: ${campEsc(c.premio || "-")}${c.dataLimite ? ` · Ativo até ${formatarData(c.dataLimite)}` : ""}</div>
+            ${situacao}
+        </div>`;
+    }).join("");
+    box.style.display = "block";
 }
 
 function fecharModalRenovacao(){
@@ -4822,6 +4875,7 @@ function montarRelatorioPDF(){
 // Guarda o PDF atualmente em prévia (doc do jsPDF + nome do arquivo), para
 // poder baixar depois com o botão "Baixar PDF".
 let pdfRelatorioPreviewAtual = null;
+let pdfPreviewOrigem = "lucro"; // "lucro" ou "clientes" — define para onde o botão Voltar leva
 
 // Desenha cada página do PDF em um <canvas>, dentro do modal de prévia.
 // Usamos o PDF.js para isso (em vez de <iframe src="blob:...">) porque o
@@ -4866,6 +4920,7 @@ function visualizarRelatorioPDF(){
     if(!resultado) return;
 
     pdfRelatorioPreviewAtual = resultado;
+    pdfPreviewOrigem = "lucro";
 
     document.getElementById("modalRelatorioPDF").classList.remove("ativo");
     document.getElementById("modalPreviewPDF").classList.add("ativo");
@@ -4877,18 +4932,197 @@ function baixarRelatorioPDFPreview(){
     if(!pdfRelatorioPreviewAtual) return;
     pdfRelatorioPreviewAtual.doc.save(pdfRelatorioPreviewAtual.nomeArquivo);
     fecharPreviewRelatorioPDF();
-    fecharModalRelatorio();
+    if(pdfPreviewOrigem === "lucro") fecharModalRelatorio();
 }
 
 function voltarDaPreviewRelatorioPDF(){
     fecharPreviewRelatorioPDF();
-    document.getElementById("modalRelatorioPDF").classList.add("ativo");
+    if(pdfPreviewOrigem === "lucro") document.getElementById("modalRelatorioPDF").classList.add("ativo");
 }
 
 function fecharPreviewRelatorioPDF(){
     document.getElementById("modalPreviewPDF").classList.remove("ativo");
     document.getElementById("pdfPreviewPaginas").innerHTML = '<div class="pdf-preview-carregando" id="pdfPreviewCarregando">Carregando prévia...</div>';
     pdfRelatorioPreviewAtual = null;
+}
+
+/* ══════════════════════════════════════════════
+   EXPORTAR LISTA FILTRADA (PDF em tabela)
+   Usa exatamente o que está na tela: aba (Todos/Ativos/Vencendo/
+   Vencidos), texto da pesquisa e ordenação escolhida.
+══════════════════════════════════════════════ */
+function clientesDoFiltroAtual(){
+    const campo = document.getElementById("pesquisa");
+    const pesquisa = campo ? campo.value.toLowerCase() : "";
+    let lista = [...clientes];
+
+    if(ordenacaoAtual === "az") lista.sort((a,b) => (a.nome||"").localeCompare(b.nome||"","pt-BR"));
+    if(ordenacaoAtual === "vencimento") lista.sort((a,b) => new Date(a.vencimento||"9999-12-31") - new Date(b.vencimento||"9999-12-31"));
+    if(ordenacaoAtual === "adicao") lista.reverse();
+    if(filtroAtual === "vencido" && ordenacaoAtual === "adicao"){
+        lista.sort((a,b) => new Date(b.vencimento||"0001-01-01") - new Date(a.vencimento||"0001-01-01"));
+    }
+
+    return lista.filter(c => {
+        const status = statusCliente(c.vencimento || "");
+        const texto = `${c.nome||""} ${c.usuario||""} ${c.senha||""} ${c.whatsapp||""} ${c.plano||""} ${c.obs||""} ${c.servidor||""} ${c.servidor2||""}`.toLowerCase();
+        if(!texto.includes(pesquisa)) return false;
+        return filtroAtual == "todos" || status == filtroAtual;
+    });
+}
+
+async function exportarListaFiltradaPDF(){
+    if(!window.jspdf){
+        mostrarAlerta("Não foi possível carregar o gerador de PDF. Verifique sua conexão com a internet e tente novamente.", "aviso");
+        return;
+    }
+    const lista = clientesDoFiltroAtual();
+    if(!lista.length){
+        mostrarAlerta("Não há clientes no filtro atual para exportar.", "aviso");
+        return;
+    }
+
+    const config = JSON.parse(localStorage.getItem("configuracoes")) || {};
+    const nomeSistema = config.nomeSistema || "Gestor IPTV";
+    const { jsPDF } = window.jspdf;
+    const doc = new jsPDF({ orientation: "landscape", unit: "mm", format: "a4" });
+
+    const larguraPag = doc.internal.pageSize.getWidth();
+    const alturaPag = doc.internal.pageSize.getHeight();
+    const margem = 10;
+    const limiteY = alturaPag - 14;
+
+    // jsPDF (fonte padrão) só desenha Latin-1: remove emojis/símbolos para não virar lixo
+    const limpar = (t) => String(t == null ? "" : t).replace(/\\n/g, " ").replace(/\s+/g, " ").replace(/[^\u0000-\u00FF]/g, "").trim();
+
+    // ---- Topo: logo + nome do sistema ao lado ----
+    let xTexto = margem;
+    if(config.logoSistema){
+        try{
+            const dim = await new Promise(res => {
+                const img = new Image();
+                img.onload = () => res({ w: img.naturalWidth, h: img.naturalHeight });
+                img.onerror = () => res({ w: 1, h: 1 });
+                img.src = config.logoSistema;
+            });
+            const altLogo = 16;
+            const largLogo = Math.min(40, altLogo * ((dim.w / dim.h) || 1));
+            const formato = config.logoSistema.includes("image/png") ? "PNG"
+                : config.logoSistema.includes("image/webp") ? "WEBP" : "JPEG";
+            doc.addImage(config.logoSistema, formato, margem, 8, largLogo, altLogo);
+            xTexto = margem + largLogo + 5;
+        }catch(e){ /* logo inválida: segue sem ela */ }
+    }
+    doc.setTextColor(15, 23, 42);
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(20);
+    doc.text(limpar(nomeSistema), xTexto, 17);
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(11);
+    doc.setTextColor(71, 85, 105);
+    doc.text("Lista de Clientes", xTexto, 23);
+
+    // ---- Subtítulo: filtro aplicado, busca, total e data ----
+    const nomesFiltro = { todos: "Todos", ativo: "Ativos", vencendo: "Vencendo", vencido: "Vencidos" };
+    const campoBusca = document.getElementById("pesquisa");
+    const busca = campoBusca ? campoBusca.value.trim() : "";
+    const qtdVencidos = lista.filter(c => statusCliente(c.vencimento || "") === "vencido").length;
+    let sub = `Filtro: ${nomesFiltro[filtroAtual] || "Todos"}`;
+    if(busca) sub += `  |  Busca: "${limpar(busca)}"`;
+    sub += `  |  Total: ${lista.length} (${lista.length - qtdVencidos} ativos, ${qtdVencidos} vencidos)  |  Exportado em ${new Date().toLocaleString("pt-BR")}`;
+    doc.setFontSize(9);
+    doc.setTextColor(100, 116, 139);
+    doc.text(sub, margem, 31);
+
+    // ---- Colunas (largura total útil = 277 mm) ----
+    const colunas = [
+        { t: "Servidor",    w: 30 },
+        { t: "Nome",        w: 52 },
+        { t: "Usuário",     w: 36 },
+        { t: "Senha",       w: 30 },
+        { t: "Observação",  w: 79 },
+        { t: "Vencimento",  w: 26 },
+        { t: "Status",      w: 24 }
+    ];
+    const xs = []; let acc = margem;
+    colunas.forEach(c => { xs.push(acc); acc += c.w; });
+    const larguraTabela = acc - margem;
+    const pad = 2;
+
+    let y = 36;
+    const desenharCabecalho = () => {
+        doc.setFillColor(30, 41, 59);
+        doc.rect(margem, y, larguraTabela, 8, "F");
+        doc.setFont("helvetica", "bold");
+        doc.setFontSize(9.5);
+        doc.setTextColor(255, 255, 255);
+        colunas.forEach((c, i) => doc.text(c.t, xs[i] + pad, y + 5.4));
+        y += 8;
+    };
+    desenharCabecalho();
+
+    doc.setFontSize(9);
+    const alturaLinha = 4.2;
+
+    lista.forEach(cli => {
+        const status = statusCliente(cli.vencimento || "");
+        const vencido = status === "vencido";
+        const servidor = [cli.servidor, cli.servidor2].filter(Boolean).join(" / ");
+        const celulas = [
+            limpar(servidor),
+            limpar(cli.nome),
+            limpar(cli.usuario),
+            limpar(cli.senha),
+            limpar(cli.obs),
+            cli.vencimento ? formatarData(cli.vencimento) : "-",
+            vencido ? "Vencido" : "Ativo"
+        ];
+
+        doc.setFont("helvetica", "normal");
+        const linhasPorCelula = celulas.map((t, i) => doc.splitTextToSize(t || "-", colunas[i].w - pad * 2));
+        const maxLinhas = Math.max(...linhasPorCelula.map(l => l.length));
+        const alturaCelula = Math.max(7, maxLinhas * alturaLinha + 3);
+
+        if(y + alturaCelula > limiteY){
+            doc.addPage();
+            y = 12;
+            desenharCabecalho();
+            doc.setFontSize(9);
+        }
+
+        // fundo da linha: verde claro (ativo) ou vermelho claro (vencido)
+        if(vencido) doc.setFillColor(254, 226, 226); else doc.setFillColor(220, 252, 231);
+        doc.rect(margem, y, larguraTabela, alturaCelula, "F");
+        doc.setDrawColor(255, 255, 255);
+        doc.setLineWidth(0.3);
+        doc.line(margem, y + alturaCelula, margem + larguraTabela, y + alturaCelula);
+
+        celulas.forEach((_, i) => {
+            const ehStatus = i === colunas.length - 1;
+            doc.setFont("helvetica", ehStatus ? "bold" : "normal");
+            if(ehStatus){ if(vencido) doc.setTextColor(185, 28, 28); else doc.setTextColor(21, 128, 61); }
+            else doc.setTextColor(15, 23, 42);
+            doc.text(linhasPorCelula[i], xs[i] + pad, y + 4.8);
+        });
+        y += alturaCelula;
+    });
+
+    // ---- Rodapé com paginação ----
+    const totalPaginas = doc.internal.getNumberOfPages();
+    for(let i = 1; i <= totalPaginas; i++){
+        doc.setPage(i);
+        doc.setFont("helvetica", "normal");
+        doc.setFontSize(8);
+        doc.setTextColor(148, 163, 184);
+        doc.text(`Página ${i} de ${totalPaginas}`, larguraPag - margem, alturaPag - 6, { align: "right" });
+        doc.text(limpar(nomeSistema), margem, alturaPag - 6);
+    }
+
+    const nomeArq = limpar(nomeSistema).replace(/[^a-zA-Z0-9À-ÿ ]/g, "").trim().replace(/\s+/g, "_") || "Clientes";
+    pdfRelatorioPreviewAtual = { doc, nomeArquivo: `Clientes_${nomeArq}_${filtroAtual}_${dataISOLocal(new Date())}.pdf` };
+    pdfPreviewOrigem = "clientes";
+    document.getElementById("modalPreviewPDF").classList.add("ativo");
+    renderizarPaginasPDF(doc);
 }
 
 function salvar(){
@@ -7195,6 +7429,7 @@ document.addEventListener("DOMContentLoaded", function(){
             <button class="fechar-modal" onclick="fecharModalRenovacao()">✕</button>
         </div>
         <strong id="renovacaoNome"></strong>
+        <div id="renovacaoSorteioBox" style="display:none; margin:8px 0; padding:10px 12px; background:#1e1b4b; border:1px solid #a78bfa; border-radius:10px;"></div>
         <div id="renovacaoInfoNormal">
             <div>Vencimento atual: <span id="renovacaoAtual"></span></div>
             <div id="renovacaoPlano"></div>
