@@ -3195,7 +3195,7 @@ function atualizarPreviaVencimentoRenovacao(){
 
 // Campanhas com sorteio, ainda sem resultado e dentro do prazo, em que o cliente
 // está participando agora (recebeu a mensagem, não foi eliminado, não ganhou).
-function sorteiosAtivosDoCliente(cliente){
+function sorteiosAtivosDoCliente(cliente, ignorarVencimento){
     if(typeof campanhas === "undefined" || !Array.isArray(campanhas)) return [];
     const k = campChave(cliente), hoje = campHoje();
     return campanhas.filter(c => {
@@ -3203,7 +3203,7 @@ function sorteiosAtivosDoCliente(cliente){
         if(c.dataLimite && c.dataLimite < hoje) return false; // prazo do sorteio já passou
         if((c.sorteios || []).some(s => s.k === k)) return false;
         const d = (c.destinatarios || []).find(x => x.k === k);
-        return !!d && !!d.enviadoEm && !d.eliminadoEm && !campExpirou(cliente, c);
+        return !!d && !!d.enviadoEm && !d.eliminadoEm && (ignorarVencimento || !campExpirou(cliente, c));
     });
 }
 
@@ -3229,14 +3229,17 @@ async function renovarCliente(){
     // Data real do pagamento (pode ser ontem). Se ele pagou até o dia do vencimento,
     // reintegra nos sorteios; depois elimina quem já estava vencido (exceto este cliente,
     // cujo novo vencimento ainda vai ser gravado logo abaixo).
+    let pagouNoPrazo = false;
     try{
         const campoPagTopo = document.getElementById("renovacaoDataPagamento");
         const dataPagTopo = (!ehClienteRevenda(cliente) && campoPagTopo && campoPagTopo.value) || dataISOLocal(new Date());
         const reintegrou = campReintegrarPorRenovacao(cliente, dataPagTopo);
-        campVerificarEliminacoes(reintegrou || dataPagTopo <= (cliente.vencimento || "") ? campChave(cliente) : undefined);
+        pagouNoPrazo = !!(reintegrou || (cliente.vencimento && dataPagTopo <= cliente.vencimento));
+        campVerificarEliminacoes(pagouNoPrazo ? campChave(cliente) : undefined);
     }catch(e){}
     // Sorteios em que o cliente participa AGORA (antes de o novo vencimento ser gravado)
-    const sorteiosRenov = sorteiosAtivosDoCliente(cliente);
+    // Se pagou dentro do prazo (mesmo lançando atrasado), o vencimento antigo não deve excluí-lo da mensagem
+    const sorteiosRenov = sorteiosAtivosDoCliente(cliente, pagouNoPrazo);
 
     if(ehClienteRevenda(cliente)){
         let creditos = parseInt(document.getElementById("renovacaoCreditos").value) || 0;
