@@ -3225,8 +3225,16 @@ function definirCreditosRapido(qtd){
 
 async function renovarCliente(){
     if(clienteRenovacao === null) return;
-    try{ campVerificarEliminacoes(); }catch(e){} // elimina do sorteio quem já estava vencido antes de renovar
     let cliente = clientes[clienteRenovacao];
+    // Data real do pagamento (pode ser ontem). Se ele pagou até o dia do vencimento,
+    // reintegra nos sorteios; depois elimina quem já estava vencido (exceto este cliente,
+    // cujo novo vencimento ainda vai ser gravado logo abaixo).
+    try{
+        const campoPagTopo = document.getElementById("renovacaoDataPagamento");
+        const dataPagTopo = (!ehClienteRevenda(cliente) && campoPagTopo && campoPagTopo.value) || dataISOLocal(new Date());
+        const reintegrou = campReintegrarPorRenovacao(cliente, dataPagTopo);
+        campVerificarEliminacoes(reintegrou || dataPagTopo <= (cliente.vencimento || "") ? campChave(cliente) : undefined);
+    }catch(e){}
     // Sorteios em que o cliente participa AGORA (antes de o novo vencimento ser gravado)
     const sorteiosRenov = sorteiosAtivosDoCliente(cliente);
 
@@ -7962,12 +7970,31 @@ function campDesfazer(){
 
 /* ----- fila de envio ----- */
 function campExpirou(cli, c){ return !!cli.vencimento && cli.vencimento < campHoje() && (!c.dataLimite || cli.vencimento < c.dataLimite); }
-function campVerificarEliminacoes(){
+// Se o pagamento da renovação foi feito ATÉ o dia do vencimento (ex: pagou às 23h,
+// mas só lançou no dia seguinte), o cliente nunca ficou inadimplente: desfaz a
+// eliminação automática por vencimento e ele volta a concorrer nos sorteios.
+// Eliminações manuais / por outros motivos não são mexidas.
+function campReintegrarPorRenovacao(cli, dataPagamentoISO){
+    if(!cli || !cli.vencimento || !dataPagamentoISO) return false;
+    if(dataPagamentoISO > cli.vencimento) return false; // pagou depois de vencer: continua eliminado
+    const k = campChave(cli); let mudou = false;
+    campanhas.forEach(c => {
+        if(!c.sorteio || c.resultado) return;
+        const d = (c.destinatarios || []).find(x => x.k === k);
+        if(d && d.enviadoEm && d.eliminadoEm && /^Venceu em/.test(d.motivo || "")){
+            delete d.eliminadoEm; delete d.motivo; d.reintegradoEm = campHoje(); mudou = true;
+        }
+    });
+    if(mudou) campSalvar();
+    return mudou;
+}
+function campVerificarEliminacoes(ignorarChave){
     let mudou = false;
     campanhas.forEach(c => {
         if(!c.sorteio || c.resultado) return;
         c.destinatarios.forEach(d => {
             if(!d.enviadoEm || d.eliminadoEm) return;
+            if(ignorarChave && d.k === ignorarChave) return;
             const cli = clientes.find(x => campChave(x) === d.k);
             if(cli && campExpirou(cli, c)){ d.eliminadoEm = campHoje(); d.motivo = "Venceu em " + formatarData(cli.vencimento); mudou = true; }
         });
